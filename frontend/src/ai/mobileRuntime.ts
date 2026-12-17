@@ -60,20 +60,28 @@ export const MOBILE_MODEL_CATALOG: MobileCatalogModel[] = [
     url: 'https://huggingface.co/kostakoff/stable-diffusion-v1-5-GGUF/resolve/main/v1-5-pruned_Q4_K.gguf',
   },
   {
+    id: 'dreamshaper-8-lcm',
+    name: 'DreamShaper 8 LCM (4–8 Steps Fast)',
+    filename: 'DreamShaper8_LCM.safetensors',
+    sizeLabel: '~2.0 GB',
+    note: 'Fast 4–8 step illustration & anime on Snapdragon',
+    url: 'https://huggingface.co/Lykon/dreamshaper-8-lcm/resolve/main/DreamShaper8_LCM.safetensors',
+  },
+  {
     id: 'sd-turbo',
-    name: 'SD-Turbo (1–4 Steps Fast)',
+    name: 'SD-Turbo (1–4 Steps Real-Time)',
     filename: 'sd_turbo.safetensors',
     sizeLabel: '~2.0 GB',
-    note: 'Real-time 1–4 step generation on Adreno Vulkan',
+    note: 'Ultra-fast 1–4 step generation on Adreno Vulkan',
     url: 'https://huggingface.co/stabilityai/sd-turbo/resolve/main/sd_turbo.safetensors',
   },
   {
     id: 'dreamshaper-8',
-    name: 'DreamShaper 8 (Illustration / Anime)',
+    name: 'DreamShaper 8 (Full Quality)',
     filename: 'DreamShaper_8_pruned.safetensors',
     sizeLabel: '~2.1 GB',
-    note: 'Rich illustration & anime art checkpoint',
-    url: 'https://huggingface.co/Lykon/dreamshaper-8/resolve/main/DreamShaper_8_pruned.safetensors',
+    note: 'High-detail illustration & anime checkpoint (15–20 steps)',
+    url: 'https://huggingface.co/Lykon/DreamShaper/resolve/main/DreamShaper_8_pruned.safetensors',
   },
 ];
 
