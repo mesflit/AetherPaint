@@ -455,9 +455,21 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
               onChange={(e) => onUpdateParams({ upscaleTileSize: Number(e.target.value) })}
             />
           </div>
-          <button className="primary" disabled={busy} onClick={() => onRunAI('upscale')}>
-            <ArrowUpRight size={13} /> {busy ? 'Processing...' : `${t(locale, 'upscale')} ${params.upscaleFactor}x`}
-          </button>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button className="primary" style={{ flex: 1 }} disabled={busy} onClick={() => onRunAI('upscale')}>
+              <ArrowUpRight size={13} /> {busy ? 'Processing...' : `${t(locale, 'upscale')} ${params.upscaleFactor}x`}
+            </button>
+            {busy && onCancelAI && (
+              <button className="danger" onClick={onCancelAI}>
+                {t(locale, 'cancel')}
+              </button>
+            )}
+          </div>
+          {liveLog && (
+            <div className="mono" style={{ fontSize: 10, color: 'var(--ink-secondary)' }}>
+              {liveLog}
+            </div>
+          )}
         </div>
       ) : params.mode === 'remove-bg' || params.mode === 'lineart' ? (
         <div className="inspector-section">
@@ -469,9 +481,21 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
               ? 'Separates foreground subject onto a clean RGBA layer (uses rembg/BiRefNet when installed, or local edge-matting).'
               : 'Extracts dark ink contours onto a transparent layer ready for color flatting.'}
           </p>
-          <button className="primary" disabled={busy} onClick={() => onRunAI(params.mode)}>
-            <Scissors size={13} /> {busy ? 'Running...' : params.mode === 'remove-bg' ? t(locale, 'removeBg') : t(locale, 'extractLineart')}
-          </button>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button className="primary" style={{ flex: 1 }} disabled={busy} onClick={() => onRunAI(params.mode)}>
+              <Scissors size={13} /> {busy ? 'Running...' : params.mode === 'remove-bg' ? t(locale, 'removeBg') : t(locale, 'extractLineart')}
+            </button>
+            {busy && onCancelAI && (
+              <button className="danger" onClick={onCancelAI}>
+                {t(locale, 'cancel')}
+              </button>
+            )}
+          </div>
+          {liveLog && (
+            <div className="mono" style={{ fontSize: 10, color: 'var(--ink-secondary)' }}>
+              {liveLog}
+            </div>
+          )}
         </div>
       ) : (
         <div className="inspector-section">
@@ -669,7 +693,7 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
             </button>
             {busy && onCancelAI && (
               <button className="danger" onClick={onCancelAI}>
-                Stop
+                {t(locale, 'cancel')}
               </button>
             )}
           </div>

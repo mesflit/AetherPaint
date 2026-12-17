@@ -290,7 +290,8 @@ export class UniversalAIClient {
     provider: AIProviderEndpoint,
     imageDataUrl?: string,
     maskDataUrl?: string,
-    bridgeOnline = false
+    bridgeOnline = false,
+    signal?: AbortSignal
   ): Promise<AIGenerationResult> {
     // 1. If Python Local AI Bridge is online, route through unified gateway (zero CORS, tiled GPU/CPU, local files!)
     if (bridgeOnline) {
@@ -308,6 +309,7 @@ export class UniversalAIClient {
       const res = await fetch(`${this.bridgeUrl}${endpointMap[params.mode]}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal,
         body: JSON.stringify({
           params,
           provider,

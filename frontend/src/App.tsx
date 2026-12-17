@@ -203,6 +203,7 @@ export const App: React.FC = () => {
 
   const liveSketchTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -383,6 +384,10 @@ export const App: React.FC = () => {
       const canvasImg = needsImage ? engine.exportFlatDataUrl('image/png') : undefined;
       const maskImg = mode === 'inpaint' ? engine.exportAiMaskDataUrl() : undefined;
 
+      aiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+
       setAiBusy(true);
       setAiLiveLog('');
       setAiBeforeImage(canvasImg ?? null);
@@ -414,8 +419,10 @@ export const App: React.FC = () => {
               provider,
               canvasImg,
               maskImg,
-              Boolean(bridgeHealth)
+              Boolean(bridgeHealth),
+              controller.signal
             );
+        if (controller.signal.aborted) return;
         if (res.images?.length) {
           setAiResults(res.images);
           setAiMetaInfo(
@@ -426,9 +433,16 @@ export const App: React.FC = () => {
           notify(`Done via ${res.providerUsed}`);
         }
       } catch (err) {
-        notify(err instanceof Error ? err.message : String(err));
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          notify('AI processing cancelled');
+        } else {
+          notify(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        setAiBusy(false);
+        if (aiAbortRef.current === controller) {
+          aiAbortRef.current = null;
+          setAiBusy(false);
+        }
       }
     },
     [aiParams, bridgeHealth, engine, notify, providers, snapdragonProfile]
@@ -809,10 +823,12 @@ export const App: React.FC = () => {
                     onScanModels={() => void scanAllModels()}
                     onRunAI={(mode) => void runAITask(mode)}
                     onCancelAI={() => {
-                      void cancelOnDeviceInference().then(() => {
-                        setAiBusy(false);
-                        notify('Stopped generation');
-                      });
+                      aiAbortRef.current?.abort();
+                      aiAbortRef.current = null;
+                      setAiBusy(false);
+                      setAiLiveLog('Cancelled');
+                      void cancelOnDeviceInference();
+                      notify('AI processing cancelled');
                     }}
                     onEnhancePrompt={() => void handleEnhancePrompt()}
                     onActivateMaskBrush={() => {
