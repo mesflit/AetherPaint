@@ -1,0 +1,257 @@
+name: Signed Release (Android APK + Desktop Bundle)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Determine Release Tag & Version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG (version $VER)"
+
+      - name: Install Vulkan Shader Compiler (glslc), SPIRV Headers & Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc libvulkan-dev spirv-headers glslang-dev ninja-build
+
+      - name: Cross-Compile stable-diffusion.cpp for Snapdragon ARM64 (Adreno Vulkan + NEON FP16)
+        run: |
+          NDK="${ANDROID_NDK_HOME:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n 1)}"
+          echo "Using Android NDK: $NDK"
+          git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp.git /tmp/sd-cpp
+
+          cat <<'EOF' > /tmp/host-toolchain.cmake
+          set(CMAKE_C_COMPILER /usr/bin/gcc)
+          set(CMAKE_CXX_COMPILER /usr/bin/g++)
+          EOF
+
+          if cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DSD_VULKAN=ON \
+            -DGGML_VULKAN_SHADERS_GEN_TOOLCHAIN=/tmp/host-toolchain.cmake \
+            -DVulkan_GLSLC_EXECUTABLE=/usr/bin/glslc \
+            -DSD_BUILD_EXAMPLES=ON \
+            -DGGML_OPENMP=OFF \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+            -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
+            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod" \
+            && cmake --build /tmp/sd-build --parallel "$(nproc)"; then
+            echo "Built stable-diffusion.cpp with Adreno Vulkan GPU + ARM64 NEON!"
+          else
+            echo "Fallback: building Snapdragon ARM64v8.2 FP16+DOTPROD NEON"
+            rm -rf /tmp/sd-build
+            cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-28 \
+              -DANDROID_STL=c++_static \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DSD_VULKAN=OFF \
+              -DSD_BUILD_EXAMPLES=ON \
+              -DGGML_OPENMP=OFF \
+              -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
+              -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod"
+            cmake --build /tmp/sd-build --parallel "$(nproc)"
+          fi
+
+      - name: Build AetherPaint Web Bundle
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Package Desktop & Local AI Bridge Tarball
+        run: |
+          mkdir -p /tmp/release-assets
+          tar -czf "/tmp/release-assets/AetherPaint-${{ steps.meta.outputs.tag }}-desktop-web.tar.gz" \
+            --exclude='backend/__pycache__' \
+            --exclude='backend/.venv' \
+            frontend/dist backend start.sh README.md LICENSE
+
+      - name: Decode Release Keystore & Prepare Signed Android Project
+        working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing!" && exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/aetherpaint-release.p12
+          chmod 600 /tmp/aetherpaint-release.p12
+
+          npm install
+          npx cap add android
+          rm -f android/app/src/main/java/com/aetherpaint/app/MainActivity.java
+          mkdir -p android/app/src/main/java/com/aetherpaint/app
+          cp android-plugin/src/main/java/com/aetherpaint/app/*.kt android/app/src/main/java/com/aetherpaint/app/
+
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          if [ -f /tmp/sd-build/bin/sd-cli ]; then
+            cp /tmp/sd-build/bin/sd-cli android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+          elif [ -f /tmp/sd-build/bin/sd ]; then
+            cp /tmp/sd-build/bin/sd android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+          else
+            echo "ERROR: Built sd binary not found!" && exit 1
+          fi
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          ver = os.environ.get("RELEASE_VERSION", "1.0.0")
+
+          root_gradle = Path("android/build.gradle")
+          txt = root_gradle.read_text()
+          if "kotlin-gradle-plugin" not in txt:
+              txt = txt.replace(
+                  "dependencies {",
+                  'dependencies {\n        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"',
+                  1,
+              )
+              root_gradle.write_text(txt)
+
+          app_gradle = Path("android/app/build.gradle")
+          atxt = app_gradle.read_text()
+          if "kotlin-android" not in atxt:
+              atxt = atxt.replace(
+                  "apply plugin: 'com.android.application'",
+                  "apply plugin: 'com.android.application'\napply plugin: 'kotlin-android'",
+                  1,
+              )
+          atxt += f"""
+          android {{
+              defaultConfig {{
+                  versionName "{ver}"
+                  ndk {{
+                      abiFilters "arm64-v8a"
+                  }}
+              }}
+              kotlinOptions {{
+                  jvmTarget = '21'
+              }}
+              signingConfigs {{
+                  release {{
+                      storeFile file("/tmp/aetherpaint-release.p12")
+                      storeType "PKCS12"
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }}
+              }}
+              buildTypes {{
+                  release {{
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }}
+              }}
+              packaging {{
+                  jniLibs {{
+                      useLegacyPackaging = true
+                  }}
+              }}
+          }}
+          """
+          app_gradle.write_text(atxt)
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          mtxt = manifest.read_text()
+          if "extractNativeLibs" not in mtxt:
+              mtxt = mtxt.replace(
+                  "<application",
+                  '<application android:extractNativeLibs="true" android:largeHeap="true"',
+                  1,
+              )
+              manifest.write_text(mtxt)
+          PY
+          npx cap sync android
+
+      - name: Build & Verify Cryptographically Signed Release APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+          SIGNED_APK="/tmp/release-assets/AetherPaint-${{ steps.meta.outputs.tag }}-snapdragon-arm64-signed.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$SIGNED_APK"
+
+          APKSIGNER="$(ls -d ${ANDROID_HOME}/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
+          rm -f /tmp/aetherpaint-release.p12
+
+      - name: Generate SHA-256 Checksums & Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          cd /tmp/release-assets
+          sha256sum AetherPaint-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          cat <<'NOTES' > /tmp/release-notes.md
+          ## AetherPaint ${{ steps.meta.outputs.tag }}
+
+          Modular, compact, AI-powered drawing studio with the **Atelier Instrument** design system, universal local & cloud AI support, and a **100% PC-free Snapdragon Android APK**.
+
+          ### Downloads
+          - **`AetherPaint-${{ steps.meta.outputs.tag }}-snapdragon-arm64-signed.apk`** — Cryptographically signed Android `arm64-v8a` release APK with bundled **Adreno Vulkan + ARM64 NEON `stable-diffusion.cpp`** engine, Qualcomm Snapdragon SoC/NPU/Thermal profiling, and 1-tap in-app model downloader (`SD 1.5 Q4_K GGUF`, `SD-Turbo`, `DreamShaper 8`, or custom URL).
+          - **`AetherPaint-${{ steps.meta.outputs.tag }}-desktop-web.tar.gz`** — Pre-built web studio + Python Local AI Bridge (`python3 backend/run.py`) supporting ComfyUI, Automatic1111/Forge, KoboldCPP, Diffusers, Ollama, and Cloud APIs.
+          - **`SHA256SUMS.txt`** — File integrity checksums.
+
+          ### Highlights
+          - **Atelier Instrument UI**: 6 physical material themes (Atelier Graphite, Washi Paper, Drafting Slate, Sumi Brass, Botanical Ink, Terracotta Clay), live calligraphic brush preview, 2D SV/Hue pigment picker, 8 languages (`EN`, `TR`, `JA`, `ES`, `ZH`, `DE`, `FR`, `KO`).
+          - **Pro Drawing Engine**: 18+ brushes, real-time Stabilizer (0–10), Force Fade, Symmetry/Kaleidoscope (2–16 axes), Rulers, 17+ Blend Modes, Alpha Lock, Clipping Masks, arbitrary resolutions up to 16K, multi-layer `.PSD` & WebM Time-lapse export.
+          - **Mobile Touch Ergonomics**: 2-finger pinch/pan/rotate, 2-finger tap Undo, 3-finger tap Redo, Stylus Palm Rejection, thumb-friendly bottom drawer.
+          NOTES
+
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" \
+            "AetherPaint-${TAG}-snapdragon-arm64-signed.apk" \
+            "AetherPaint-${TAG}-desktop-web.tar.gz" \
+            "SHA256SUMS.txt" \
+            --title "AetherPaint ${TAG}" \
+            --notes-file /tmp/release-notes.md

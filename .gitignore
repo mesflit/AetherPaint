@@ -22,6 +22,9 @@ env/
 *.pth
 *.pt
 *.bin
+*.jks
+*.keystore
+*.p12
 models/
 .env
 .env.local
