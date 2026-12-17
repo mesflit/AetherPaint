@@ -251,8 +251,9 @@ jobs:
           - **Mobile Touch Ergonomics**: 2-finger pinch/pan/rotate, 2-finger tap Undo, 3-finger tap Redo, Stylus Palm Rejection, thumb-friendly bottom drawer.
           NOTES
 
-          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
           gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
             "AetherPaint-${TAG}-snapdragon-arm64-signed.apk" \
             "AetherPaint-${TAG}-desktop-web.tar.gz" \
             "SHA256SUMS.txt" \
