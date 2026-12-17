@@ -217,20 +217,57 @@ button.danger:hover:not(:disabled) {
   font-weight: 600;
 }
 
-/* Machined Recessed Range Sliders */
+/* Machined Recessed Range Sliders (Cross-browser: Chromium + Firefox + Safari) */
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
+  height: 20px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
   height: 4px;
   background: var(--surface-recessed);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline-strong);
   border-radius: 1px;
-  padding: 0;
 }
 
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
+  width: 10px;
+  height: 16px;
+  margin-top: -7px;
+  border-radius: 2px;
+  background: var(--ink-primary);
+  border: 1px solid var(--surface-base);
+  cursor: ew-resize;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+input[type='range']:hover::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+input[type='range']::-moz-range-track {
+  height: 4px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 1px;
+}
+
+input[type='range']::-moz-range-progress {
+  height: 4px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+
+input[type='range']::-moz-range-thumb {
   width: 10px;
   height: 16px;
   border-radius: 2px;
@@ -240,7 +277,7 @@ input[type='range']::-webkit-slider-thumb {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
-input[type='range']:hover::-webkit-slider-thumb {
+input[type='range']:hover::-moz-range-thumb {
   background: var(--accent);
 }
 
@@ -432,17 +469,53 @@ input[type='range']:hover::-webkit-slider-thumb {
   font-variant-numeric: tabular-nums;
 }
 
-.v-slider {
-  writing-mode: vertical-lr;
-  direction: rtl;
-  width: 4px !important;
-  height: 86px;
+.v-fader-track {
+  position: relative;
+  width: 26px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
 }
 
-.v-slider::-webkit-slider-thumb {
-  width: 14px;
+.v-fader-rail {
+  position: relative;
+  width: 5px;
+  height: 100%;
+  background: var(--surface-recessed);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.v-fader-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.v-fader-thumb {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 18px;
   height: 8px;
-  cursor: ns-resize;
+  border-radius: 2px;
+  background: var(--ink-primary);
+  border: 1px solid var(--surface-base);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.v-fader-track:hover .v-fader-thumb,
+.v-fader-track.dragging .v-fader-thumb {
+  background: var(--accent);
 }
 
 .color-swatch-btn {

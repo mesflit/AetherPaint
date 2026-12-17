@@ -2,8 +2,13 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 
-echo "Starting AetherPaint Local AI Bridge on http://127.0.0.1:7865 ..."
-python3 "$ROOT/backend/run.py" --host 127.0.0.1 --port 7865 &
+PYTHON_BIN="python3"
+if [ -x "$ROOT/backend/.venv/bin/python" ]; then
+  PYTHON_BIN="$ROOT/backend/.venv/bin/python"
+fi
+
+echo "Starting AetherPaint Local AI Bridge ($PYTHON_BIN) on http://127.0.0.1:7865 ..."
+"$PYTHON_BIN" "$ROOT/backend/run.py" --host 127.0.0.1 --port 7865 &
 BRIDGE_PID=$!
 trap 'kill $BRIDGE_PID 2>/dev/null || true' EXIT
 

@@ -61,11 +61,33 @@ Works out of the box with just `Pillow` + `NumPy` (automatically upgrades to Fas
 ```bash
 cd backend
 python3 run.py
-# Optional full FastAPI server:
-# pip install -r requirements.txt
-# Optional direct local GPU Diffusers + Real-ESRGAN + rembg:
-# pip install -r requirements-ai.txt
 ```
+
+#### Optional: FastAPI Virtual Environment (works on Arch/Debian/macOS/fish without system `pip`)
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python run.py
+```
+
+#### Optional: Direct Local GPU AI (`Diffusers`, `Real-ESRGAN`, `rembg`)
+For local PyTorch GPU execution (recommended with `uv` + Python 3.12):
+```bash
+cd backend
+uv venv --python 3.12 .venv
+uv pip install --python .venv -r requirements.txt
+
+# NVIDIA CUDA:
+uv pip install --python .venv -r requirements-ai.txt
+
+# AMD ROCm (Linux):
+uv pip install --python .venv torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+uv pip install --python .venv diffusers transformers accelerate safetensors rembg onnxruntime
+
+.venv/bin/python run.py
+```
+`./start.sh` automatically detects and uses `backend/.venv/bin/python` if present.
 
 ### 2. Start the Frontend (Node/npm OR Deno 2)
 

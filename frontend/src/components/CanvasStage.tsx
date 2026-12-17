@@ -33,6 +33,94 @@ interface CanvasStageProps {
   renderTick: number;
 }
 
+/**
+ * Precision pointer-captured vertical fader — zero browser writing-mode quirks.
+ * Works identically on Firefox, Chromium, Safari, touchscreens, and pen tablets.
+ */
+const VerticalFader: React.FC<{
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  displayValue: string;
+  nonLinear?: boolean;
+  title?: string;
+  onChange: (val: number) => void;
+}> = ({ label, value, min, max, displayValue, nonLinear = false, title, onChange }) => {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const clamped = Math.max(min, Math.min(max, value));
+  const linearRatio = (clamped - min) / Math.max(1e-6, max - min);
+  // Optional quadratic curve gives finer precision for small brush sizes (1px–40px)
+  const ratio = nonLinear ? Math.sqrt(Math.max(0, linearRatio)) : linearRatio;
+
+  const updateFromClientY = (clientY: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const norm = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
+    const mapped = nonLinear ? norm * norm : norm;
+    const next = Math.round(min + mapped * (max - min));
+    onChange(Math.max(min, Math.min(max, next)));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateFromClientY(e.clientY);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging) return;
+    e.preventDefault();
+    e.stopPropagation();
+    updateFromClientY(e.clientY);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging) return;
+    e.stopPropagation();
+    setDragging(false);
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const step = nonLinear ? Math.max(1, Math.round(clamped * 0.1)) : 2;
+    const next = e.deltaY < 0 ? clamped + step : clamped - step;
+    onChange(Math.max(min, Math.min(max, Math.round(next))));
+  };
+
+  return (
+    <div className="v-slider-wrap" title={title}>
+      <span className="v-slider-label">{label}</span>
+      <div
+        ref={trackRef}
+        className={`v-fader-track ${dragging ? 'dragging' : ''}`}
+        role="slider"
+        aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={Math.round(clamped)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+      >
+        <div className="v-fader-rail">
+          <div className="v-fader-fill" style={{ height: `${ratio * 100}%` }} />
+        </div>
+        <div className="v-fader-thumb" style={{ bottom: `${ratio * 100}%` }} />
+      </div>
+      <span className="v-slider-val">{displayValue}</span>
+    </div>
+  );
+};
+
 export const CanvasStage: React.FC<CanvasStageProps> = ({
   engine,
   tool,
@@ -387,37 +475,38 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     >
       {/* Tactile Quick Fader Strip */}
       {showQuickSliders && (
-        <div className="floating-quick-sliders" onPointerDown={(e) => e.stopPropagation()}>
+        <div
+          className="floating-quick-sliders"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerMove={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+        >
           <button
             className="color-swatch-btn"
             style={{ background: color }}
             onClick={onOpenColorPanel}
             title="Active Pigment"
           />
-          <div className="v-slider-wrap" title="Brush Size ([ / ])">
-            <span className="v-slider-label">SZ</span>
-            <input
-              type="range"
-              className="v-slider"
-              min={1}
-              max={300}
-              value={brush.size}
-              onChange={(e) => onBrushPatch({ size: Number(e.target.value) })}
-            />
-            <span className="v-slider-val">{Math.round(brush.size)}</span>
-          </div>
-          <div className="v-slider-wrap" title="Brush Opacity">
-            <span className="v-slider-label">OP</span>
-            <input
-              type="range"
-              className="v-slider"
-              min={1}
-              max={100}
-              value={Math.round(brush.opacity * 100)}
-              onChange={(e) => onBrushPatch({ opacity: Number(e.target.value) / 100 })}
-            />
-            <span className="v-slider-val">{Math.round(brush.opacity * 100)}</span>
-          </div>
+          <VerticalFader
+            label="SZ"
+            value={brush.size}
+            min={1}
+            max={300}
+            displayValue={`${Math.round(brush.size)}`}
+            nonLinear
+            title="Brush Size ([ / ] or drag / scroll)"
+            onChange={(val) => onBrushPatch({ size: val })}
+          />
+          <VerticalFader
+            label="OP"
+            value={Math.round(brush.opacity * 100)}
+            min={1}
+            max={100}
+            displayValue={`${Math.round(brush.opacity * 100)}%`}
+            title="Brush Opacity (drag / scroll)"
+            onChange={(val) => onBrushPatch({ opacity: val / 100 })}
+          />
         </div>
       )}
 
