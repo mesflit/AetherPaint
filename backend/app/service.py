@@ -7,6 +7,7 @@ from typing import Any
 
 from app.model_scanner import discover_all_models
 from app.processors.image_ops import extract_lineart, remove_background, upscale_image
+from app.providers.kobold_runner import find_koboldcpp_binary
 from app.providers.router import dispatch_generation, enhance_prompt
 
 VERSION = "1.0.0"
@@ -27,6 +28,8 @@ def detect_gpu_name() -> str:
                 return "Apple Silicon MPS"
         except Exception:
             pass
+    if find_koboldcpp_binary():
+        return "KoboldCPP Local Engine (GPU/CPU)"
     return "CPU / External AI Server"
 
 

@@ -228,6 +228,13 @@ export const App: React.FC = () => {
 
     const { models: found, providerStatuses } = await aiClient.scanModels(providers, extraModelDirs);
     setModels(found);
+    setAiParams((cur) => {
+      if (cur.model && cur.model !== 'auto') return cur;
+      const firstCkpt =
+        found.find((m) => m.kind === 'checkpoint' && m.name.toLowerCase().includes('lcm')) ??
+        found.find((m) => m.kind === 'checkpoint');
+      return firstCkpt ? { ...cur, providerId: firstCkpt.providerId, model: firstCkpt.id } : cur;
+    });
     setProviders((prev) =>
       prev.map((p) => ({
         ...p,

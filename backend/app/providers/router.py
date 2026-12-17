@@ -23,7 +23,9 @@ from typing import Any
 
 from PIL import Image
 
+from app.model_scanner import scan_local_directories
 from app.processors.image_ops import decode_data_url, encode_data_url, prepare_outpaint
+from app.providers.kobold_runner import find_koboldcpp_binary, kobold_worker
 
 
 def _strip_prefix(data_url: str | None) -> str | None:
@@ -255,12 +257,98 @@ def run_a1111(
     }
 
 
+def run_kobold_sd(
+    params: dict[str, Any],
+    base_url: str,
+    model_label: str,
+    image: str | None = None,
+    mask: str | None = None,
+) -> dict[str, Any]:
+    """Runs txt2img / img2img / inpaint against KoboldCPP's A1111-compatible SD API."""
+    mode = params.get("mode", "txt2img")
+    is_img = mode in {"img2img", "inpaint", "outpaint"} and bool(image)
+    endpoint = f"{base_url.rstrip('/')}/sdapi/v1/img2img" if is_img else f"{base_url.rstrip('/')}/sdapi/v1/txt2img"
+
+    # Clamp dimensions to multiples of 64 (KoboldCPP SD requirement)
+    raw_w = int(params.get("width", 512))
+    raw_h = int(params.get("height", 512))
+    # Cap SD1.5 generation at 768 max side to avoid OOM/distortion (then user can upscale 2x/4x/8x!)
+    max_side = 1024 if "xl" in model_label.lower() or "flux" in model_label.lower() else 768
+    scale = min(1.0, max_side / max(raw_w, raw_h, 1))
+    w = max(256, int(round((raw_w * scale) / 64.0)) * 64)
+    h = max(256, int(round((raw_h * scale) / 64.0)) * 64)
+
+    is_lcm = "lcm" in model_label.lower()
+    steps = int(params.get("steps", 6 if is_lcm else 20))
+    cfg = float(params.get("cfgScale", 1.8 if is_lcm else 7.0))
+    sampler = str(params.get("sampler", "lcm" if is_lcm else "euler_a")).lower()
+    sampler_map = {
+        "euler": "euler",
+        "euler_ancestral": "euler_a",
+        "euler a": "euler_a",
+        "dpmpp_2m": "dpm++2m",
+        "dpmpp_sde": "dpm++2m",
+        "lcm": "lcm",
+        "ddim": "euler",
+    }
+    k_sampler = "lcm" if is_lcm and steps <= 12 else sampler_map.get(sampler, "euler_a")
+    if is_lcm and cfg > 3.5:
+        cfg = 1.8
+    if is_lcm and steps > 12:
+        steps = 8
+
+    seed = int(params.get("seed", -1))
+    if seed < 0:
+        seed = random.randint(1, 2**31 - 1)
+
+    payload: dict[str, Any] = {
+        "prompt": params.get("prompt", "") or "detailed illustration, crisp lineart",
+        "negative_prompt": params.get("negativePrompt", "blurry, lowres, watermark"),
+        "width": w,
+        "height": h,
+        "steps": steps,
+        "cfg_scale": cfg,
+        "sampler_name": k_sampler,
+        "seed": seed,
+    }
+    if is_img:
+        payload["init_images"] = [_strip_prefix(image)]
+        payload["denoising_strength"] = float(params.get("denoiseStrength", 0.65))
+        if mode in {"inpaint", "outpaint"} and mask:
+            payload["mask"] = _strip_prefix(mask)
+
+    res = _post_json(endpoint, payload, timeout=240.0)
+    imgs = [
+        b if b.startswith("data:") else f"data:image/png;base64,{b}"
+        for b in res.get("images", [])
+    ]
+    return {
+        "images": imgs,
+        "seed": seed,
+        "width": w,
+        "height": h,
+        "providerUsed": f"KoboldCPP Local ({Path(model_label).stem})",
+    }
+
+
 def run_local_diffusers(
     params: dict[str, Any],
     image: str | None = None,
     mask: str | None = None,
 ) -> dict[str, Any]:
-    """Direct local PyTorch Diffusers execution (.safetensors single file or HuggingFace repo ID)."""
+    """
+    Direct local execution for .safetensors / .ckpt / HuggingFace models:
+    1. Uses PyTorch Diffusers when installed.
+    2. Automatically falls back to local KoboldCPP GPU worker when `koboldcpp` binary is available!
+    """
+    model_id = str(params.get("model", "")).replace("local:", "").strip()
+    if not model_id or model_id == "auto":
+        # Auto-pick the first discovered local checkpoint (preferring fast LCM models first)
+        local_models = [m for m in scan_local_directories() if m.get("kind") == "checkpoint" and m.get("path")]
+        if local_models:
+            local_models.sort(key=lambda m: (0 if "lcm" in m["name"].lower() else 1, m["name"]))
+            model_id = str(local_models[0]["path"])
+
     try:
         import torch  # type: ignore
         from diffusers import (  # type: ignore
@@ -270,15 +358,21 @@ def run_local_diffusers(
             StableDiffusionPipeline,
             StableDiffusionXLPipeline,
         )
-    except ImportError as e:
+        has_diffusers = True
+    except ImportError:
+        has_diffusers = False
+
+    if not has_diffusers:
+        if find_koboldcpp_binary() and model_id and Path(model_id).is_file():
+            worker_url = kobold_worker.ensure_running(model_id)
+            return run_kobold_sd(params, worker_url, model_id, image, mask)
         raise RuntimeError(
-            "Direct local Diffusers requires `pip install -r backend/requirements-ai.txt` "
-            "(or select ComfyUI / Automatic1111 / Cloud provider)."
-        ) from e
+            "Direct local generation requires either a `koboldcpp` binary + local .safetensors model, "
+            "or PyTorch/Diffusers (`backend/requirements-ai.txt`), or ComfyUI / Automatic1111."
+        )
 
     device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     dtype = torch.float16 if device != "cpu" else torch.float32
-    model_id = str(params.get("model", "")).replace("local:", "")
     if not model_id or model_id == "auto":
         raise RuntimeError("Please select a local .safetensors file or HuggingFace model ID.")
 
@@ -481,6 +575,14 @@ def dispatch_generation(
         return run_comfyui(params, provider, image, mask)
     if ptype == "a1111":
         return run_a1111(params, provider, image, mask)
+    if ptype == "koboldcpp":
+        return run_kobold_sd(
+            params,
+            str(provider.get("baseUrl", "http://127.0.0.1:5001")),
+            str(params.get("model") or provider.get("defaultModel") or "koboldcpp"),
+            image,
+            mask,
+        )
     if ptype in {"local-bridge", "diffusers"}:
         return run_local_diffusers(params, image, mask)
     return run_cloud_provider(params, provider, image)

@@ -103,52 +103,77 @@ def scan_local_directories(extra_dirs: list[str] | None = None) -> list[dict[str
         root = Path(raw_dir).expanduser()
         if not root.exists() or not root.is_dir():
             continue
-        for current_root, _, files in os.walk(root):
-            # Avoid descending deep into venv/git/cache folders
-            if any(part.startswith(".") or part in {"node_modules", "__pycache__", "venv"} for part in Path(current_root).parts):
-                continue
-            for fname in files:
-                fpath = Path(current_root) / fname
-                ext = fpath.suffix.lower()
-                if ext not in MODEL_EXTENSIONS:
-                    continue
-                resolved = str(fpath.resolve())
-                if resolved in seen_paths:
-                    continue
-                seen_paths.add(resolved)
+        _scan_dir(root, seen_paths, models)
 
-                try:
-                    size_mb = round(fpath.stat().st_size / (1024 * 1024), 1)
-                except OSError:
-                    size_mb = 0.0
+    # Also shallow-scan immediate sibling folders inside the workspace so existing local
+    # checkpoints (.safetensors / .gguf) work out of the box without manual path typing.
+    repo_root = Path(__file__).resolve().parents[2]
+    if repo_root.parent.is_dir():
+        try:
+            for sibling in repo_root.parent.iterdir():
+                if sibling.is_dir() and sibling != repo_root and not sibling.name.startswith("."):
+                    _scan_dir(sibling, seen_paths, models, max_depth=1)
+        except OSError:
+            pass
 
-                lower_full = resolved.lower()
-                if ext == ".gguf":
-                    kind, arch = "llm", "GGUF Local LLM"
-                elif ext == ".onnx":
-                    kind = "bg-remove" if ("rmbg" in lower_full or "u2net" in lower_full or "birefnet" in lower_full) else "upscaler"
-                    arch = "ONNX"
-                elif ext in {".pth", ".pt"} and ("esrgan" in lower_full or "swinir" in lower_full or "upscal" in lower_full):
-                    kind, arch = "upscaler", "Real-ESRGAN / PyTorch"
-                elif ext == ".safetensors":
-                    kind, arch = inspect_safetensors_arch(fpath)
-                else:
-                    kind = "lora" if "lora" in lower_full else "checkpoint"
-                    arch = ext.lstrip(".").upper()
-
-                models.append(
-                    {
-                        "id": f"local:{resolved}",
-                        "name": fpath.name,
-                        "providerId": "local-bridge",
-                        "providerType": "local-bridge",
-                        "kind": kind,
-                        "architecture": arch,
-                        "path": resolved,
-                        "sizeMb": size_mb,
-                    }
-                )
     return models
+
+
+def _scan_dir(
+    root: Path,
+    seen_paths: set[str],
+    models: list[dict[str, Any]],
+    max_depth: int = 4,
+) -> None:
+    root_depth = len(root.parts)
+    for current_root, dirnames, files in os.walk(root):
+        cur_path = Path(current_root)
+        if len(cur_path.parts) - root_depth >= max_depth:
+            dirnames[:] = []
+        dirnames[:] = [
+            d for d in dirnames if not d.startswith(".") and d not in {"node_modules", "__pycache__", "venv", ".venv"}
+        ]
+        for fname in files:
+            fpath = cur_path / fname
+            ext = fpath.suffix.lower()
+            if ext not in MODEL_EXTENSIONS:
+                continue
+            resolved = str(fpath.resolve())
+            if resolved in seen_paths:
+                continue
+            seen_paths.add(resolved)
+
+            try:
+                size_mb = round(fpath.stat().st_size / (1024 * 1024), 1)
+            except OSError:
+                size_mb = 0.0
+
+            lower_full = resolved.lower()
+            if ext == ".gguf":
+                kind, arch = "llm", "GGUF Local LLM"
+            elif ext == ".onnx":
+                kind = "bg-remove" if ("rmbg" in lower_full or "u2net" in lower_full or "birefnet" in lower_full) else "upscaler"
+                arch = "ONNX"
+            elif ext in {".pth", ".pt"} and ("esrgan" in lower_full or "swinir" in lower_full or "upscal" in lower_full):
+                kind, arch = "upscaler", "Real-ESRGAN / PyTorch"
+            elif ext == ".safetensors":
+                kind, arch = inspect_safetensors_arch(fpath)
+            else:
+                kind = "lora" if "lora" in lower_full else "checkpoint"
+                arch = ext.lstrip(".").upper()
+
+            models.append(
+                {
+                    "id": f"local:{resolved}",
+                    "name": fpath.name,
+                    "providerId": "local-bridge",
+                    "providerType": "local-bridge",
+                    "kind": kind,
+                    "architecture": arch,
+                    "path": resolved,
+                    "sizeMb": size_mb,
+                }
+            )
 
 
 def discover_all_models(
