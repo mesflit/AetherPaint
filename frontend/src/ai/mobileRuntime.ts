@@ -29,6 +29,8 @@ export interface DeviceHardwareInfo {
   socMarketingName: string;
   gpuName: string;
   hasHexagonNpu: boolean;
+  hasNativeSdEngine?: boolean;
+  modelsDir?: string;
   hasWebGpu: boolean;
   hasFp16: boolean;
   ramGb: number;
@@ -39,13 +41,63 @@ export interface DeviceHardwareInfo {
   recommendedTileSize: number;
 }
 
+export interface MobileCatalogModel {
+  id: string;
+  name: string;
+  filename: string;
+  sizeLabel: string;
+  note: string;
+  url: string;
+}
+
+export const MOBILE_MODEL_CATALOG: MobileCatalogModel[] = [
+  {
+    id: 'sd15-q4k-gguf',
+    name: 'SD 1.5 Quantized (Q4_K GGUF)',
+    filename: 'v1-5-pruned_Q4_K.gguf',
+    sizeLabel: '~1.0 GB',
+    note: 'Lightest RAM footprint — great for 6–8 GB Snapdragon phones',
+    url: 'https://huggingface.co/kostakoff/stable-diffusion-v1-5-GGUF/resolve/main/v1-5-pruned_Q4_K.gguf',
+  },
+  {
+    id: 'sd-turbo',
+    name: 'SD-Turbo (1–4 Steps Fast)',
+    filename: 'sd_turbo.safetensors',
+    sizeLabel: '~2.0 GB',
+    note: 'Real-time 1–4 step generation on Adreno Vulkan',
+    url: 'https://huggingface.co/stabilityai/sd-turbo/resolve/main/sd_turbo.safetensors',
+  },
+  {
+    id: 'dreamshaper-8',
+    name: 'DreamShaper 8 (Illustration / Anime)',
+    filename: 'DreamShaper_8_pruned.safetensors',
+    sizeLabel: '~2.1 GB',
+    note: 'Rich illustration & anime art checkpoint',
+    url: 'https://huggingface.co/Lykon/dreamshaper-8/resolve/main/DreamShaper_8_pruned.safetensors',
+  },
+];
+
+export interface ModelDownloadProgress {
+  filename: string;
+  downloadedMb: number;
+  totalMb: number;
+  percent: number;
+}
+
 export interface NativePluginBridge {
   getDeviceProfile(): Promise<DeviceHardwareInfo>;
   listLocalModels(): Promise<{
     modelsDir: string;
+    hasNativeSdEngine?: boolean;
     models: Array<{ name: string; path: string; sizeMb: number; format: string; kind: string }>;
   }>;
   setSnapdragonProfile(config: SnapdragonProfileConfig): Promise<{ applied: boolean }>;
+  downloadModel(req: { url: string; filename?: string }): Promise<{ path: string; name: string; sizeMb: number }>;
+  deleteLocalModel(req: { path: string }): Promise<{ deleted: boolean }>;
+  addListener?(
+    eventName: 'modelDownloadProgress',
+    cb: (ev: ModelDownloadProgress) => void
+  ): Promise<{ remove: () => Promise<void> }>;
   runOnDeviceInference(req: {
     mode: string;
     modelPath?: string;
@@ -210,6 +262,37 @@ export async function applyNativeSnapdragonProfile(config: SnapdragonProfileConf
   } catch {
     // Ignore if unavailable
   }
+}
+
+export async function downloadOnDeviceModel(
+  url: string,
+  filename: string | undefined,
+  onProgress?: (p: ModelDownloadProgress) => void
+): Promise<{ path: string; name: string; sizeMb: number }> {
+  const native = getNativePlugin();
+  if (!native) {
+    throw new Error('On-device model download is available inside the AetherPaint Android APK.');
+  }
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  if (onProgress && native.addListener) {
+    try {
+      listenerHandle = await native.addListener('modelDownloadProgress', onProgress);
+    } catch {
+      // Optional progress listener
+    }
+  }
+  try {
+    return await native.downloadModel({ url, filename });
+  } finally {
+    await listenerHandle?.remove?.();
+  }
+}
+
+export async function deleteOnDeviceModel(path: string): Promise<boolean> {
+  const native = getNativePlugin();
+  if (!native) return false;
+  const res = await native.deleteLocalModel({ path });
+  return Boolean(res.deleted);
 }
 
 /**

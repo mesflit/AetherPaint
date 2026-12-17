@@ -10,6 +10,9 @@ import {
 import { BridgeHealthResponse } from '../ai/aiClient';
 import {
   DeviceHardwareInfo,
+  downloadOnDeviceModel,
+  MOBILE_MODEL_CATALOG,
+  ModelDownloadProgress,
   SnapdragonBackend,
   SnapdragonPerfMode,
   SnapdragonPrecision,
@@ -101,6 +104,23 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [compareSplit, setCompareSplit] = useState(50);
   const [newDirInput, setNewDirInput] = useState('');
+  const [customModelUrl, setCustomModelUrl] = useState('');
+  const [dlProgress, setDlProgress] = useState<ModelDownloadProgress | null>(null);
+  const [dlError, setDlError] = useState<string | null>(null);
+
+  const handleMobileDownload = async (url: string, filename?: string) => {
+    setDlError(null);
+    setDlProgress({ filename: filename || 'model', downloadedMb: 0, totalMb: 0, percent: 0 });
+    try {
+      const res = await downloadOnDeviceModel(url, filename, (p) => setDlProgress(p));
+      setDlProgress(null);
+      onScanModels();
+      onUpdateParams({ providerId: 'snapdragon-device', model: `device:${res.path}` });
+    } catch (err) {
+      setDlProgress(null);
+      setDlError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const enabledProviders = providers.filter((p) => p.enabled);
   const activeProvider =
@@ -253,6 +273,76 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
                 onChange={(e) => onUpdateSnapdragon({ preferLcmTurbo: e.target.checked })}
               />
             </label>
+
+            {/* 100% PC-Free On-Device Model Downloader */}
+            <div style={{ borderTop: '1px solid var(--hairline)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="section-label">
+                <span>PC-Free On-Device Models</span>
+                <span className={`tag ${deviceHw?.hasNativeSdEngine ? 'green' : 'amber'}`}>
+                  {deviceHw?.hasNativeSdEngine ? 'SD ENGINE READY' : 'APK ONLY'}
+                </span>
+              </div>
+
+              {dlProgress && (
+                <div className="mono" style={{ fontSize: 10, color: 'var(--accent)' }}>
+                  Downloading {dlProgress.filename}: {dlProgress.downloadedMb}MB
+                  {dlProgress.totalMb > 0 ? ` / ${dlProgress.totalMb}MB (${dlProgress.percent}%)` : '...'}
+                </div>
+              )}
+              {dlError && (
+                <div style={{ fontSize: 10.5, color: 'var(--status-danger)' }}>{dlError}</div>
+              )}
+
+              {MOBILE_MODEL_CATALOG.map((m) => (
+                <div
+                  key={m.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    padding: '5px 7px',
+                    background: 'var(--surface-recessed)',
+                    border: '1px solid var(--hairline)',
+                    borderRadius: 2,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 11, fontWeight: 600 }}>{m.name}</div>
+                    <div className="mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                      {m.sizeLabel} · {m.note}
+                    </div>
+                  </div>
+                  <button
+                    className="primary"
+                    style={{ padding: '3px 7px', fontSize: 10.5, flexShrink: 0 }}
+                    disabled={Boolean(dlProgress)}
+                    onClick={() => void handleMobileDownload(m.url, m.filename)}
+                  >
+                    Get
+                  </button>
+                </div>
+              ))}
+
+              <div style={{ display: 'flex', gap: 4 }}>
+                <input
+                  style={{ flex: 1, fontSize: 11 }}
+                  className="mono"
+                  value={customModelUrl}
+                  onChange={(e) => setCustomModelUrl(e.target.value)}
+                  placeholder="Custom .safetensors / .gguf URL"
+                />
+                <button
+                  disabled={Boolean(dlProgress) || !customModelUrl.trim()}
+                  onClick={() => {
+                    void handleMobileDownload(customModelUrl.trim());
+                    setCustomModelUrl('');
+                  }}
+                >
+                  Download
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -20,13 +20,38 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Install Vulkan Shader Compiler (glslc) & Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc ninja-build
+
+      - name: Cross-Compile stable-diffusion.cpp for Snapdragon ARM64 (Adreno Vulkan + NEON FP16)
+        run: |
+          NDK="${ANDROID_NDK_HOME:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n 1)}"
+          echo "Using Android NDK: $NDK"
+          git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp.git /tmp/sd-cpp
+          cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DSD_VULKAN=ON \
+            -DSD_BUILD_EXAMPLES=ON \
+            -DGGML_OPENMP=OFF \
+            -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
+            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod"
+          cmake --build /tmp/sd-build --parallel "$(nproc)"
+          ls -la /tmp/sd-build/bin/
+
       - name: Build AetherPaint Web Bundle
         working-directory: frontend
         run: |
           npm install
           npm run build
 
-      - name: Initialize Capacitor Android Project & Inject Snapdragon Kotlin Plugin
+      - name: Initialize Capacitor Android Project, Kotlin Plugin & Bundle libaether_sd.so
         working-directory: mobile
         run: |
           npm install
@@ -34,9 +59,23 @@ jobs:
           rm -f android/app/src/main/java/com/aetherpaint/app/MainActivity.java
           mkdir -p android/app/src/main/java/com/aetherpaint/app
           cp android-plugin/src/main/java/com/aetherpaint/app/*.kt android/app/src/main/java/com/aetherpaint/app/
+
+          # Bundle compiled ARM64 Adreno-Vulkan diffusion engine as native library
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          if [ -f /tmp/sd-build/bin/sd-cli ]; then
+            cp /tmp/sd-build/bin/sd-cli android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+          elif [ -f /tmp/sd-build/bin/sd ]; then
+            cp /tmp/sd-build/bin/sd android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+          else
+            echo "ERROR: Built sd binary not found!" && exit 1
+          fi
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/libaether_sd.so
+
           python3 - <<'PY'
           from pathlib import Path
 
+          # 1. Enable Kotlin plugin in root build.gradle
           root_gradle = Path("android/build.gradle")
           txt = root_gradle.read_text()
           if "kotlin-gradle-plugin" not in txt:
@@ -47,6 +86,7 @@ jobs:
               )
               root_gradle.write_text(txt)
 
+          # 2. Enable Kotlin + legacy native lib extraction (so libaether_sd.so is executable on Android 10-15)
           app_gradle = Path("android/app/build.gradle")
           atxt = app_gradle.read_text()
           if "kotlin-android" not in atxt:
@@ -55,19 +95,41 @@ jobs:
                   "apply plugin: 'com.android.application'\napply plugin: 'kotlin-android'",
                   1,
               )
-          if "kotlinOptions" not in atxt:
-              atxt += "\nandroid {\n    kotlinOptions {\n        jvmTarget = '21'\n    }\n}\n"
+          if "useLegacyPackaging" not in atxt:
+              atxt += """
+          android {
+              kotlinOptions {
+                  jvmTarget = '21'
+              }
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                  }
+              }
+          }
+          """
           app_gradle.write_text(atxt)
+
+          # 3. Enable extractNativeLibs & largeHeap in AndroidManifest.xml
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          mtxt = manifest.read_text()
+          if "extractNativeLibs" not in mtxt:
+              mtxt = mtxt.replace(
+                  "<application",
+                  '<application android:extractNativeLibs="true" android:largeHeap="true"',
+                  1,
+              )
+              manifest.write_text(mtxt)
           PY
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Build Standalone Snapdragon Debug APK
         working-directory: mobile/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload AetherPaint Android APK Artifact
+      - name: Upload AetherPaint Standalone Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AetherPaint-Snapdragon-Android-APK
