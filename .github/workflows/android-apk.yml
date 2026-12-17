@@ -1,0 +1,74 @@
+name: Build Android APK (Snapdragon ARM64)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build AetherPaint Web Bundle
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Initialize Capacitor Android Project & Inject Snapdragon Kotlin Plugin
+        working-directory: mobile
+        run: |
+          npm install
+          npx cap add android
+          rm -f android/app/src/main/java/com/aetherpaint/app/MainActivity.java
+          mkdir -p android/app/src/main/java/com/aetherpaint/app
+          cp android-plugin/src/main/java/com/aetherpaint/app/*.kt android/app/src/main/java/com/aetherpaint/app/
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root_gradle = Path("android/build.gradle")
+          txt = root_gradle.read_text()
+          if "kotlin-gradle-plugin" not in txt:
+              txt = txt.replace(
+                  "dependencies {",
+                  'dependencies {\n        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"',
+                  1,
+              )
+              root_gradle.write_text(txt)
+
+          app_gradle = Path("android/app/build.gradle")
+          atxt = app_gradle.read_text()
+          if "kotlin-android" not in atxt:
+              atxt = atxt.replace(
+                  "apply plugin: 'com.android.application'",
+                  "apply plugin: 'com.android.application'\napply plugin: 'kotlin-android'",
+                  1,
+              )
+          if "kotlinOptions" not in atxt:
+              atxt += "\nandroid {\n    kotlinOptions {\n        jvmTarget = '21'\n    }\n}\n"
+          app_gradle.write_text(atxt)
+          PY
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload AetherPaint Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherPaint-Snapdragon-Android-APK
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk

@@ -107,7 +107,11 @@ Or launch both together on Linux/macOS:
 
 Open **http://localhost:5173** (or **http://127.0.0.1:7865** after `npm run build` — the Python bridge automatically serves `frontend/dist`!).
 
-### 3. Docker (One Command)
+### 3. Mobile App (Android APK + Snapdragon NPU/Adreno + PWA)
+- Full **Android Capacitor app** with dedicated **Qualcomm Snapdragon** profiling (Snapdragon 8 Elite / 8 Gen 3 / 8 Gen 2 / 7+ Gen 3, Hexagon NPU QNN HTP, Adreno Vulkan/WebGPU, live `PowerManager` Thermal Headroom Guard, multi-touch pinch/rotate/2-finger Undo/3-finger Redo, and Stylus Palm Rejection).
+- Automated Android APK builds run via [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml) — see [Mobile & Snapdragon Guide](docs/MOBILE_SNAPDRAGON.md).
+
+### 4. Docker (One Command)
 ```bash
 docker compose up --build
 ```

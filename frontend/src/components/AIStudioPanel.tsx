@@ -8,6 +8,13 @@ import {
   LocaleCode,
 } from '../types/studio';
 import { BridgeHealthResponse } from '../ai/aiClient';
+import {
+  DeviceHardwareInfo,
+  SnapdragonBackend,
+  SnapdragonPerfMode,
+  SnapdragonPrecision,
+  SnapdragonProfileConfig,
+} from '../ai/mobileRuntime';
 import { CanvasEngine } from '../engine/canvasEngine';
 import { t } from '../i18n/locales';
 import {
@@ -31,6 +38,8 @@ interface AIStudioPanelProps {
   engine: CanvasEngine;
   locale: LocaleCode;
   bridgeHealth: BridgeHealthResponse | null;
+  deviceHw: DeviceHardwareInfo | null;
+  snapdragonProfile: SnapdragonProfileConfig;
   providers: AIProviderEndpoint[];
   models: AIModelEntry[];
   extraModelDirs: string[];
@@ -40,6 +49,7 @@ interface AIStudioPanelProps {
   lastBeforeImage: string | null;
   lastMetaInfo: string;
   onUpdateParams: (patch: Partial<AIGenerationParams>) => void;
+  onUpdateSnapdragon: (patch: Partial<SnapdragonProfileConfig>) => void;
   onUpdateProviders: (next: AIProviderEndpoint[]) => void;
   onUpdateExtraDirs: (dirs: string[]) => void;
   onScanModels: () => void;
@@ -63,6 +73,8 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
   engine,
   locale,
   bridgeHealth,
+  deviceHw,
+  snapdragonProfile,
   providers,
   models,
   extraModelDirs,
@@ -72,6 +84,7 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
   lastBeforeImage,
   lastMetaInfo,
   onUpdateParams,
+  onUpdateSnapdragon,
   onUpdateProviders,
   onUpdateExtraDirs,
   onScanModels,
@@ -82,6 +95,9 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
 }) => {
   const [showProvidersModal, setShowProvidersModal] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showSnapdragon, setShowSnapdragon] = useState(
+    () => Boolean(deviceHw?.isSnapdragon || deviceHw?.platform === 'android-native')
+  );
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [compareSplit, setCompareSplit] = useState(50);
   const [newDirInput, setNewDirInput] = useState('');
@@ -130,6 +146,113 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
         {bridgeHealth && (
           <div className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
             HW: {bridgeHealth.capabilities.gpu}
+          </div>
+        )}
+      </div>
+
+      {/* Qualcomm Snapdragon Accelerator Rack (Hexagon NPU / Adreno Vulkan / Thermal Guard) */}
+      <div className="inspector-section" style={{ padding: '8px 12px' }}>
+        <button
+          className="ghost"
+          style={{ justifyContent: 'space-between', padding: '2px 0', width: '100%' }}
+          onClick={() => setShowSnapdragon((s) => !s)}
+        >
+          <span className="section-label" style={{ gap: 6 }}>
+            <span>SNAPDRAGON / ON-DEVICE</span>
+            {deviceHw?.isSnapdragon && <span className="tag green">QCOM</span>}
+          </span>
+          <span className="mono" style={{ fontSize: 11 }}>{showSnapdragon ? '−' : '+'}</span>
+        </button>
+
+        {showSnapdragon && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+            <div className="mono" style={{ fontSize: 10, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+              <div>SOC: {deviceHw?.socMarketingName ?? 'Detecting...'}</div>
+              <div>GPU: {deviceHw?.gpuName ?? '—'} {deviceHw?.hasFp16 ? '[FP16]' : ''}</div>
+              <div>
+                MEM: {deviceHw?.ramGb ?? '?'}GB · THERMAL:{' '}
+                <span style={{ color: deviceHw?.thermalStatus === 'nominal' ? 'var(--status-ok)' : 'var(--status-warn)' }}>
+                  {(deviceHw?.thermalStatus ?? 'nominal').toUpperCase()}
+                </span>
+              </div>
+            </div>
+
+            <div className="field-row">
+              <div className="field-label"><span>Accelerator Backend</span></div>
+              <select
+                value={snapdragonProfile.backend}
+                onChange={(e) => onUpdateSnapdragon({ backend: e.target.value as SnapdragonBackend })}
+              >
+                <option value="qnn-htp">Hexagon NPU (QNN HTP — Lowest Power)</option>
+                <option value="adreno-vulkan">Adreno GPU (Vulkan FP16 / FlashAttn)</option>
+                <option value="nnapi">Android NNAPI Delegate</option>
+                <option value="webgpu">WebGPU Compute (Adreno)</option>
+                <option value="cpu">Kryo CPU (ARM64 NEON / i8mm)</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <div className="field-label"><span>Quantization</span></div>
+              <div className="seg-group cols-3">
+                {(['w8a16', 'int8', 'fp16'] as SnapdragonPrecision[]).map((pr) => (
+                  <button
+                    key={pr}
+                    className={`seg-btn mono ${snapdragonProfile.precision === pr ? 'active-accent' : ''}`}
+                    onClick={() => onUpdateSnapdragon({ precision: pr })}
+                  >
+                    {pr.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-row">
+              <div className="field-label"><span>HTP / GPU Power Mode</span></div>
+              <div className="seg-group cols-4">
+                {(['burst', 'sustained', 'balanced', 'power-saver'] as SnapdragonPerfMode[]).map((pm) => (
+                  <button
+                    key={pm}
+                    className={`seg-btn ${snapdragonProfile.perfMode === pm ? 'active-accent' : ''}`}
+                    style={{ fontSize: 10, padding: '3px 2px' }}
+                    onClick={() => onUpdateSnapdragon({ perfMode: pm })}
+                  >
+                    {pm === 'power-saver' ? 'Eco' : pm === 'sustained' ? 'Sust' : pm === 'balanced' ? 'Bal' : 'Burst'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-row">
+              <div className="field-label">
+                <span>Mobile VRAM Tile</span>
+                <strong>{snapdragonProfile.tileSize}px</strong>
+              </div>
+              <input
+                type="range"
+                min={192}
+                max={768}
+                step={64}
+                value={snapdragonProfile.tileSize}
+                onChange={(e) => onUpdateSnapdragon({ tileSize: Number(e.target.value) })}
+              />
+            </div>
+
+            <label className="checkbox-row">
+              <span>Thermal Headroom Guard (Auto Tile Stepdown)</span>
+              <input
+                type="checkbox"
+                checked={snapdragonProfile.thermalGuard}
+                onChange={(e) => onUpdateSnapdragon({ thermalGuard: e.target.checked })}
+              />
+            </label>
+            <label className="checkbox-row">
+              <span>Prefer Fast LCM / Turbo (4–8 Steps)</span>
+              <input
+                type="checkbox"
+                checked={snapdragonProfile.preferLcmTurbo}
+                onChange={(e) => onUpdateSnapdragon({ preferLcmTurbo: e.target.checked })}
+              />
+            </label>
           </div>
         )}
       </div>

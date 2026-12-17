@@ -152,6 +152,7 @@ export interface FilterParams {
 
 export type AIProviderType =
   | 'local-bridge'
+  | 'snapdragon-device'
   | 'comfyui'
   | 'a1111'
   | 'diffusers'
@@ -244,4 +245,5 @@ export interface UILayoutConfig {
   rightPanelTab: 'layers' | 'brush' | 'color' | 'ai' | 'filters' | 'none';
   panelWidth: number; // 260 - 460
   compactButtons: boolean;
+  palmRejection?: boolean;
 }

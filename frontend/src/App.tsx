@@ -16,6 +16,16 @@ import {
 import { DEFAULT_BRUSHES } from './engine/brushes';
 import { CanvasEngine } from './engine/canvasEngine';
 import { aiClient, BridgeHealthResponse, DEFAULT_PROVIDERS } from './ai/aiClient';
+import {
+  applyNativeSnapdragonProfile,
+  DEFAULT_SNAPDRAGON_PROFILE,
+  detectDeviceHardware,
+  DeviceHardwareInfo,
+  isMobileViewport,
+  listOnDeviceModels,
+  runOnDeviceMobileTask,
+  SnapdragonProfileConfig,
+} from './ai/mobileRuntime';
 import { applyThemeToDocument } from './themes/themes';
 import { t } from './i18n/locales';
 import { CanvasStage } from './components/CanvasStage';
@@ -142,9 +152,13 @@ export const App: React.FC = () => {
   });
   const [showSymPopover, setShowSymPopover] = useState(false);
 
-  const [layout, setLayout] = useState<UILayoutConfig>(() =>
-    loadJson('aetherpaint_layout_v2', DEFAULT_LAYOUT)
-  );
+  const [layout, setLayout] = useState<UILayoutConfig>(() => {
+    const loaded = loadJson('aetherpaint_layout_v2', DEFAULT_LAYOUT);
+    if (isMobileViewport() && !localStorage.getItem('aetherpaint_layout_v2')) {
+      return { ...loaded, rightPanelTab: 'none', workspace: 'compact' };
+    }
+    return loaded;
+  });
   const [locale, setLocale] = useState<LocaleCode>(() => {
     const saved = localStorage.getItem('aetherpaint_locale') as LocaleCode | null;
     if (saved) return saved;
@@ -157,9 +171,13 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
 
   const [bridgeHealth, setBridgeHealth] = useState<BridgeHealthResponse | null>(null);
+  const [deviceHw, setDeviceHw] = useState<DeviceHardwareInfo | null>(null);
+  const [snapdragonProfile, setSnapdragonProfile] = useState<SnapdragonProfileConfig>(() =>
+    loadJson('aetherpaint_snapdragon_v1', DEFAULT_SNAPDRAGON_PROFILE)
+  );
   const [providers, setProviders] = useState<AIProviderEndpoint[]>(() => {
     try {
-      const raw = localStorage.getItem('aetherpaint_providers_v1');
+      const raw = localStorage.getItem('aetherpaint_providers_v2');
       return raw ? JSON.parse(raw) : DEFAULT_PROVIDERS;
     } catch {
       return DEFAULT_PROVIDERS;
@@ -213,32 +231,74 @@ export const App: React.FC = () => {
   }, [locale]);
 
   useEffect(() => {
-    localStorage.setItem('aetherpaint_providers_v1', JSON.stringify(providers));
+    localStorage.setItem('aetherpaint_providers_v2', JSON.stringify(providers));
   }, [providers]);
+
+  useEffect(() => {
+    localStorage.setItem('aetherpaint_snapdragon_v1', JSON.stringify(snapdragonProfile));
+    void applyNativeSnapdragonProfile(snapdragonProfile);
+  }, [snapdragonProfile]);
 
   useEffect(() => {
     localStorage.setItem('aetherpaint_model_dirs_v1', JSON.stringify(extraModelDirs));
   }, [extraModelDirs]);
 
   const scanAllModels = useCallback(async () => {
+    const hw = await detectDeviceHardware();
+    setDeviceHw(hw);
+    if (hw.isSnapdragon || hw.platform === 'android-native') {
+      setSnapdragonProfile((prev) => ({
+        ...prev,
+        backend: hw.recommendedBackend,
+        tileSize: hw.recommendedTileSize,
+      }));
+    }
+
     const bridgeProv = providers.find((p) => p.type === 'local-bridge');
     if (bridgeProv?.baseUrl) aiClient.setBridgeUrl(bridgeProv.baseUrl);
     const health = await aiClient.checkBridgeHealth();
     setBridgeHealth(health);
 
-    const { models: found, providerStatuses } = await aiClient.scanModels(providers, extraModelDirs);
-    setModels(found);
+    const [{ models: found, providerStatuses }, onDevice] = await Promise.all([
+      aiClient.scanModels(providers, extraModelDirs),
+      listOnDeviceModels(),
+    ]);
+
+    const mobileModels: AIModelEntry[] = onDevice.map((m) => ({
+      id: `device:${m.path}`,
+      name: m.name,
+      providerId: 'snapdragon-device',
+      providerType: 'snapdragon-device',
+      kind: (m.kind as AIModelEntry['kind']) || 'checkpoint',
+      architecture: m.format.toUpperCase(),
+      path: m.path,
+      sizeMb: m.sizeMb,
+    }));
+
+    const combined = [...mobileModels, ...found];
+    setModels(combined);
     setAiParams((cur) => {
       if (cur.model && cur.model !== 'auto') return cur;
+      if (hw.platform === 'android-native' && !health) {
+        const firstMob = mobileModels[0];
+        return {
+          ...cur,
+          providerId: 'snapdragon-device',
+          model: firstMob ? firstMob.id : 'on-device-auto',
+        };
+      }
       const firstCkpt =
-        found.find((m) => m.kind === 'checkpoint' && m.name.toLowerCase().includes('lcm')) ??
-        found.find((m) => m.kind === 'checkpoint');
+        combined.find((m) => m.kind === 'checkpoint' && m.name.toLowerCase().includes('lcm')) ??
+        combined.find((m) => m.kind === 'checkpoint');
       return firstCkpt ? { ...cur, providerId: firstCkpt.providerId, model: firstCkpt.id } : cur;
     });
     setProviders((prev) =>
       prev.map((p) => ({
         ...p,
-        status: providerStatuses[p.id] ?? (p.type === 'local-bridge' && health ? 'online' : p.status),
+        status:
+          p.type === 'snapdragon-device'
+            ? 'online'
+            : providerStatuses[p.id] ?? (p.type === 'local-bridge' && health ? 'online' : p.status),
       }))
     );
   }, [providers, extraModelDirs]);
@@ -316,13 +376,35 @@ export const App: React.FC = () => {
       setAiBusy(true);
       setAiBeforeImage(canvasImg ?? null);
       try {
-        const res = await aiClient.runTask(
-          { ...aiParams, mode, width: engine.width, height: engine.height },
-          provider,
-          canvasImg,
-          maskImg,
-          Boolean(bridgeHealth)
-        );
+        // Route directly to On-Device Snapdragon Engine when selected or when offline on Android
+        const useOnDevice =
+          provider.type === 'snapdragon-device' ||
+          (!bridgeHealth && (mode === 'upscale' || mode === 'remove-bg' || mode === 'lineart'));
+
+        const res = useOnDevice
+          ? await runOnDeviceMobileTask({
+              mode,
+              modelPath: aiParams.model.replace(/^device:/, ''),
+              prompt: aiParams.prompt,
+              negativePrompt: aiParams.negativePrompt,
+              imageBase64: canvasImg,
+              maskBase64: maskImg,
+              width: engine.width,
+              height: engine.height,
+              steps: snapdragonProfile.preferLcmTurbo ? Math.min(8, aiParams.steps) : aiParams.steps,
+              cfgScale: snapdragonProfile.preferLcmTurbo ? Math.min(2.2, aiParams.cfgScale) : aiParams.cfgScale,
+              denoiseStrength: aiParams.denoiseStrength,
+              seed: aiParams.seed,
+              upscaleFactor: aiParams.upscaleFactor,
+              profile: snapdragonProfile,
+            })
+          : await aiClient.runTask(
+              { ...aiParams, mode, width: engine.width, height: engine.height },
+              provider,
+              canvasImg,
+              maskImg,
+              Boolean(bridgeHealth)
+            );
         if (res.images?.length) {
           setAiResults(res.images);
           setAiMetaInfo(
@@ -338,7 +420,7 @@ export const App: React.FC = () => {
         setAiBusy(false);
       }
     },
-    [aiParams, bridgeHealth, engine, notify, providers]
+    [aiParams, bridgeHealth, engine, notify, providers, snapdragonProfile]
   );
 
   const handleEnhancePrompt = useCallback(async () => {
@@ -613,6 +695,7 @@ export const App: React.FC = () => {
           symmetry={symmetry}
           ruler={ruler}
           showQuickSliders={layout.showQuickSliders}
+          palmRejection={Boolean(layout.palmRejection)}
           fillTolerance={fillTolerance}
           fillExpand={fillExpand}
           fillRefAll={true}
@@ -623,6 +706,8 @@ export const App: React.FC = () => {
           }}
           onBrushPatch={updateActiveBrush}
           onOpenColorPanel={() => setLayout((l) => ({ ...l, rightPanelTab: 'color' }))}
+          onGestureUndo={() => void engine.undo().then(() => { refreshCanvas(); notify('Undo'); })}
+          onGestureRedo={() => void engine.redo().then(() => { refreshCanvas(); notify('Redo'); })}
           onStrokeComplete={handleStrokeComplete}
           renderTick={renderTick}
         />
@@ -695,6 +780,8 @@ export const App: React.FC = () => {
                     engine={engine}
                     locale={locale}
                     bridgeHealth={bridgeHealth}
+                    deviceHw={deviceHw}
+                    snapdragonProfile={snapdragonProfile}
                     providers={providers}
                     models={models}
                     extraModelDirs={extraModelDirs}
@@ -704,6 +791,7 @@ export const App: React.FC = () => {
                     lastBeforeImage={aiBeforeImage}
                     lastMetaInfo={aiMetaInfo}
                     onUpdateParams={(patch) => setAiParams((p) => ({ ...p, ...patch }))}
+                    onUpdateSnapdragon={(patch) => setSnapdragonProfile((s) => ({ ...s, ...patch }))}
                     onUpdateProviders={setProviders}
                     onUpdateExtraDirs={setExtraModelDirs}
                     onScanModels={() => void scanAllModels()}

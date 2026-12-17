@@ -22,6 +22,7 @@ interface CanvasStageProps {
   symmetry: SymmetryConfig;
   ruler: RulerConfig;
   showQuickSliders: boolean;
+  palmRejection: boolean;
   fillTolerance: number;
   fillExpand: number;
   fillRefAll: boolean;
@@ -29,6 +30,8 @@ interface CanvasStageProps {
   onColorPicked: (hex: string) => void;
   onBrushPatch: (patch: Partial<BrushPreset>) => void;
   onOpenColorPanel: () => void;
+  onGestureUndo?: () => void;
+  onGestureRedo?: () => void;
   onStrokeComplete?: () => void;
   renderTick: number;
 }
@@ -129,6 +132,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   symmetry,
   ruler,
   showQuickSliders,
+  palmRejection,
   fillTolerance,
   fillExpand,
   fillRefAll,
@@ -136,6 +140,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   onColorPicked,
   onBrushPatch,
   onOpenColorPanel,
+  onGestureUndo,
+  onGestureRedo,
   onStrokeComplete,
   renderTick,
 }) => {
@@ -153,6 +159,22 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const panStartRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const shapeStartRef = useRef<{ x: number; y: number } | null>(null);
   const activePointerId = useRef<number | null>(null);
+
+  // Multi-touch gesture state (ibisPaint / Procreate mobile ergonomics)
+  const touchesRef = useRef<Map<number, { x: number; y: number; startX: number; startY: number }>>(new Map());
+  const gestureStartRef = useRef<{
+    time: number;
+    maxTouches: number;
+    moved: boolean;
+    dist: number;
+    angle: number;
+    midX: number;
+    midY: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+    rotation: number;
+  } | null>(null);
 
   const fitToScreen = () => {
     const stage = stageRef.current;
@@ -349,6 +371,46 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    // Track multi-touch pointers for pinch-zoom, 2-finger pan/rotate, and 2/3-finger tap undo/redo
+    if (e.pointerType === 'touch') {
+      touchesRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+      });
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+      if (touchesRef.current.size >= 2) {
+        // Cancel any single-finger stroke that just started
+        if (activePointerId.current !== null) {
+          engine.endStroke();
+          activePointerId.current = null;
+        }
+        const pts = Array.from(touchesRef.current.values());
+        const dx = pts[1].x - pts[0].x;
+        const dy = pts[1].y - pts[0].y;
+        const prevMax = gestureStartRef.current?.maxTouches ?? 0;
+        gestureStartRef.current = {
+          time: performance.now(),
+          maxTouches: Math.max(prevMax, touchesRef.current.size),
+          moved: gestureStartRef.current?.moved ?? false,
+          dist: Math.max(1, Math.hypot(dx, dy)),
+          angle: Math.atan2(dy, dx),
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+          zoom,
+          panX: pan.x,
+          panY: pan.y,
+          rotation,
+        };
+        return;
+      }
+
+      // Palm rejection: ignore single-finger touch drawing when stylus-only mode is active
+      if (palmRejection) return;
+    }
+
     if (e.button === 1 || tool === 'hand' || spacePressed) {
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
@@ -392,6 +454,34 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch' && touchesRef.current.has(e.pointerId)) {
+      const prev = touchesRef.current.get(e.pointerId)!;
+      touchesRef.current.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
+
+      if (touchesRef.current.size >= 2 && gestureStartRef.current) {
+        const pts = Array.from(touchesRef.current.values());
+        const g = gestureStartRef.current;
+        const dx = pts[1].x - pts[0].x;
+        const dy = pts[1].y - pts[0].y;
+        const curDist = Math.max(1, Math.hypot(dx, dy));
+        const curMidX = (pts[0].x + pts[1].x) / 2;
+        const curMidY = (pts[0].y + pts[1].y) / 2;
+        const curAngle = Math.atan2(dy, dx);
+
+        const moveDelta = Math.hypot(curMidX - g.midX, curMidY - g.midY) + Math.abs(curDist - g.dist);
+        if (moveDelta > 14) g.moved = true;
+
+        const nextZoom = Math.max(0.08, Math.min(16, g.zoom * (curDist / g.dist)));
+        const angleDiffDeg = ((curAngle - g.angle) * 180) / Math.PI;
+        setZoom(Math.round(nextZoom * 1000) / 1000);
+        setPan({ x: g.panX + (curMidX - g.midX), y: g.panY + (curMidY - g.midY) });
+        if (Math.abs(angleDiffDeg) > 6) {
+          setRotation(Math.round(g.rotation + angleDiffDeg));
+        }
+        return;
+      }
+    }
+
     const pt = clientToCanvas(e.clientX, e.clientY);
     setCursorPos({ x: Math.round(pt.x), y: Math.round(pt.y) });
 
@@ -420,6 +510,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      touchesRef.current.delete(e.pointerId);
+      if (touchesRef.current.size === 0 && gestureStartRef.current) {
+        const g = gestureStartRef.current;
+        const elapsed = performance.now() - g.time;
+        gestureStartRef.current = null;
+        if (!g.moved && elapsed < 290) {
+          if (g.maxTouches === 2) onGestureUndo?.();
+          else if (g.maxTouches >= 3) onGestureRedo?.();
+        }
+        return;
+      }
+    }
+
     if (isPanning) {
       setIsPanning(false);
       panStartRef.current = null;

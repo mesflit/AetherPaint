@@ -1,0 +1,17 @@
+{
+  "name": "aetherpaint-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AetherPaint Android Mobile Shell (Capacitor + Qualcomm Snapdragon Hexagon/Adreno Plugin)",
+  "scripts": {
+    "sync": "npx cap sync android",
+    "open:android": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}

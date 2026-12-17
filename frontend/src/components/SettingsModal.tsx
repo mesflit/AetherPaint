@@ -414,6 +414,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(e) => onUpdateLayout({ showQuickSliders: e.target.checked })}
               />
             </label>
+            <label className="checkbox-row">
+              <span>Stylus Palm Rejection (Touch = Pan/Zoom Only)</span>
+              <input
+                type="checkbox"
+                checked={Boolean(layout.palmRejection)}
+                onChange={(e) => onUpdateLayout({ palmRejection: e.target.checked })}
+              />
+            </label>
           </div>
         </div>
 

@@ -31,8 +31,17 @@ export interface AIGenerationResult {
 
 export const DEFAULT_PROVIDERS: AIProviderEndpoint[] = [
   {
+    id: 'snapdragon-device',
+    name: 'On-Device Snapdragon AI (Hexagon NPU / Adreno)',
+    type: 'snapdragon-device',
+    baseUrl: 'device://snapdragon',
+    enabled: true,
+    defaultModel: 'on-device-auto',
+    status: 'online',
+  },
+  {
     id: 'local-bridge',
-    name: 'Local Python AI Bridge',
+    name: 'Local / LAN Python AI Bridge',
     type: 'local-bridge',
     baseUrl: 'http://127.0.0.1:7865',
     enabled: true,

@@ -1,0 +1,19 @@
+{
+  "name": "AetherPaint — AI Drawing Studio",
+  "short_name": "AetherPaint",
+  "description": "Modular AI-powered drawing studio with Snapdragon NPU/Adreno acceleration, pro brushes, layers, and offline local AI.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121110",
+  "theme_color": "#121110",
+  "categories": ["graphics", "design", "productivity"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
