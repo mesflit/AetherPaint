@@ -698,20 +698,23 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
             )}
           </div>
           {liveLog && (
-            <div
+            <pre
               className="mono"
               style={{
-                fontSize: 10,
+                margin: 0,
+                fontSize: 9.5,
+                lineHeight: 1.4,
                 color: 'var(--ink-secondary)',
                 background: 'var(--surface-recessed)',
                 border: '1px solid var(--hairline)',
-                padding: '5px 7px',
+                padding: '6px 7px',
                 borderRadius: 2,
+                whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
               }}
             >
               {liveLog}
-            </div>
+            </pre>
           )}
         </div>
       )}

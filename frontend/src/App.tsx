@@ -310,7 +310,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     void scanAllModels();
     let unsub: (() => void) | null = null;
-    void subscribeOnDeviceLog((msg) => setAiLiveLog(msg)).then((fn) => {
+    void subscribeOnDeviceLog((msg) =>
+      setAiLiveLog((prev) => {
+        const lines = prev ? prev.split('\n') : [];
+        if (lines[lines.length - 1] === msg) return prev;
+        return [...lines.slice(-3), msg].join('\n');
+      })
+    ).then((fn) => {
       unsub = fn;
     });
     return () => {
@@ -430,6 +436,16 @@ export const App: React.FC = () => {
               ? `${res.width}×${res.height} · ${res.providerUsed}`
               : res.providerUsed
           );
+          // Automatically place generated result onto the canvas as a new layer so it's immediately visible!
+          if (aiParams.applyAsNewLayer) {
+            await engine.applyImageDataUrl(
+              res.images[0],
+              true,
+              `AI ${mode}`,
+              mode === 'upscale' || mode === 'outpaint'
+            );
+            refreshCanvas();
+          }
           notify(`Done via ${res.providerUsed}`);
         }
       } catch (err) {

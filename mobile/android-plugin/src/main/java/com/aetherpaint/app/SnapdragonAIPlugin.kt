@@ -399,6 +399,7 @@ class SnapdragonAIPlugin : Plugin() {
             else -> min(4, Runtime.getRuntime().availableProcessors())
         }
 
+        val useCpuOnly = activeBackend == "cpu"
         val cmd = mutableListOf(
             sdBinary.absolutePath,
             "-m", modelFile.absolutePath,
@@ -410,10 +411,12 @@ class SnapdragonAIPlugin : Plugin() {
             "--cfg-scale", effCfg.toString(),
             "-t", threads.toString(),
             "--vae-tiling",
-            "--diffusion-fa",
-            "--clip-on-cpu",
             "-o", outFile.absolutePath
         )
+
+        if (!useCpuOnly) {
+            cmd.addAll(listOf("--diffusion-fa", "--clip-on-cpu"))
+        }
 
         if (isLcm) {
             cmd.addAll(listOf("--sampling-method", "lcm"))
@@ -437,7 +440,6 @@ class SnapdragonAIPlugin : Plugin() {
             cmd.addAll(listOf("--mask", maskFile.absolutePath))
         }
 
-        val useCpuOnly = activeBackend == "cpu"
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
         pb.environment()["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
         // Prevent known Qualcomm Adreno Vulkan hangs with cooperative matrix extensions

@@ -58,7 +58,13 @@ jobs:
           set(CMAKE_CXX_COMPILER /usr/bin/g++)
           EOF
 
-          if cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
+          # Android NDK ships vulkan.h (C) but omits vulkan.hpp (C++ headers from Khronos Vulkan-Hpp).
+          # Isolate ONLY the vulkan/ & vk_video/ C++ headers so Linux libc headers never leak into Android sysroot.
+          mkdir -p /tmp/vk-hpp
+          cp -r /usr/include/vulkan /tmp/vk-hpp/
+          [ -d /usr/include/vk_video ] && cp -r /usr/include/vk_video /tmp/vk-hpp/ || true
+
+          cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-28 \
@@ -72,26 +78,9 @@ jobs:
             -DGGML_OPENMP=OFF \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
-            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod" \
-            && cmake --build /tmp/sd-build --parallel "$(nproc)"; then
-            echo "Built stable-diffusion.cpp with Adreno Vulkan GPU + ARM64 NEON!"
-          else
-            echo "Fallback: building Snapdragon ARM64v8.2 FP16+DOTPROD NEON"
-            rm -rf /tmp/sd-build
-            cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI=arm64-v8a \
-              -DANDROID_PLATFORM=android-28 \
-              -DANDROID_STL=c++_static \
-              -DCMAKE_BUILD_TYPE=Release \
-              -DBUILD_SHARED_LIBS=OFF \
-              -DSD_VULKAN=OFF \
-              -DSD_BUILD_EXAMPLES=ON \
-              -DGGML_OPENMP=OFF \
-              -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
-              -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod"
-            cmake --build /tmp/sd-build --parallel "$(nproc)"
-          fi
+            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod -I/tmp/vk-hpp"
+          cmake --build /tmp/sd-build --parallel "$(nproc)"
+          echo "SUCCESS: Built stable-diffusion.cpp with TRUE Adreno Vulkan GPU + ARM64 NEON!"
 
       - name: Build AetherPaint Web Bundle
         working-directory: frontend
