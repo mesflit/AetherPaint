@@ -1,0 +1,9 @@
+# Optional local GPU AI inference backends (install based on your CUDA / ROCm / Apple Silicon setup)
+torch>=2.4.0
+diffusers>=0.31.0
+transformers>=4.46.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+realesrgan>=0.3.0
+rembg>=2.0.59
+onnxruntime>=1.19.0

@@ -1,0 +1,10 @@
+services:
+  aetherpaint:
+    build: .
+    ports:
+      - "7865:7865"
+    environment:
+      - AETHERPAINT_MODEL_DIRS=/models
+    volumes:
+      - ./models:/models:ro
+    restart: unless-stopped

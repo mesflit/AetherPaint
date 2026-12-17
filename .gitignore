@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+frontend/dist/
+frontend/.vite/
+.deno/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+
+# Local AI Models & User Data (never commit large weights or secrets!)
+*.safetensors
+*.ckpt
+*.gguf
+*.onnx
+*.pth
+*.pt
+*.bin
+models/
+.env
+.env.local
+backend/config.local.json
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
