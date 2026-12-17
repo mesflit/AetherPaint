@@ -7,11 +7,11 @@ import {
 } from '../types/studio';
 import { CanvasEngine } from '../engine/canvasEngine';
 import {
+  FlipHorizontal2,
   Maximize2,
   RotateCcw,
   ZoomIn,
   ZoomOut,
-  FlipHorizontal2,
 } from 'lucide-react';
 
 interface CanvasStageProps {
@@ -66,7 +66,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const shapeStartRef = useRef<{ x: number; y: number } | null>(null);
   const activePointerId = useRef<number | null>(null);
 
-  // Fit canvas to viewport on dimension change
   const fitToScreen = () => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -82,7 +81,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     fitToScreen();
   }, [engine.width, engine.height]);
 
-  // Keyboard Spacebar for pan
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
@@ -101,7 +99,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
   }, []);
 
-  // Paint composite + AI mask + symmetry/ruler guides
   useEffect(() => {
     const disp = displayCanvasRef.current;
     if (!disp) return;
@@ -133,14 +130,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const ctx = ov.getContext('2d')!;
     ctx.clearRect(0, 0, ov.width, ov.height);
 
-    // Symmetry Guides
+    // Drafting Symmetry Guides (Cadmium Vermilion)
     if (symmetry.mode !== 'none' && symmetry.showGuides) {
       const cx = symmetry.centerX * engine.width;
       const cy = symmetry.centerY * engine.height;
       ctx.save();
-      ctx.strokeStyle = 'rgba(99, 102, 241, 0.78)';
-      ctx.lineWidth = Math.max(1.5, 2 / zoom);
-      ctx.setLineDash([8 / zoom, 6 / zoom]);
+      ctx.strokeStyle = 'rgba(224, 79, 38, 0.82)';
+      ctx.lineWidth = Math.max(1.25, 1.5 / zoom);
+      ctx.setLineDash([7 / zoom, 5 / zoom]);
 
       if (symmetry.mode === 'vertical' || symmetry.mode === 'quad') {
         ctx.beginPath();
@@ -166,20 +163,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         }
       }
       ctx.setLineDash([]);
-      ctx.fillStyle = '#6366f1';
+      ctx.fillStyle = '#e04f26';
       ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(4, 5 / zoom), 0, Math.PI * 2);
+      ctx.arc(cx, cy, Math.max(3.5, 4.5 / zoom), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // Ruler Guides
+    // Precision Ruler Guides (Drafting Cobalt)
     if (ruler.mode !== 'none' && ruler.visible) {
       const cx = ruler.centerX * engine.width;
       const cy = ruler.centerY * engine.height;
       ctx.save();
-      ctx.strokeStyle = 'rgba(236, 72, 153, 0.85)';
-      ctx.lineWidth = Math.max(1.5, 2 / zoom);
+      ctx.strokeStyle = 'rgba(43, 127, 255, 0.85)';
+      ctx.lineWidth = Math.max(1.25, 1.5 / zoom);
       if (ruler.mode === 'straight') {
         const rad = (ruler.angle * Math.PI) / 180;
         const len = Math.hypot(engine.width, engine.height);
@@ -203,7 +200,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       ctx.restore();
     }
 
-    // Live Shape Preview
     if (shapeStartRef.current && shapeEnd) {
       const s = shapeStartRef.current;
       ctx.save();
@@ -278,8 +274,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const pt = clientToCanvas(e.clientX, e.clientY);
 
     if (tool === 'eyedropper') {
-      const hex = engine.pickColor(pt.x, pt.y);
-      onColorPicked(hex);
+      onColorPicked(engine.pickColor(pt.x, pt.y));
       return;
     }
 
@@ -290,7 +285,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
 
     if (tool === 'text') {
-      const text = window.prompt('Enter text to place on canvas:');
+      const text = window.prompt('Text:');
       if (text) {
         engine.drawText(text, pt.x, pt.y, color, Math.max(18, brush.size * 2.5));
         onStrokeComplete?.();
@@ -313,9 +308,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     setCursorPos({ x: Math.round(pt.x), y: Math.round(pt.y) });
 
     if (isPanning && panStartRef.current) {
-      const dx = e.clientX - panStartRef.current.x;
-      const dy = e.clientY - panStartRef.current.y;
-      setPan({ x: panStartRef.current.px + dx, y: panStartRef.current.py + dy });
+      setPan({
+        x: panStartRef.current.px + (e.clientX - panStartRef.current.x),
+        y: panStartRef.current.py + (e.clientY - panStartRef.current.y),
+      });
       return;
     }
 
@@ -378,37 +374,28 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
   };
 
-  const cursorStyle =
-    isPanning || tool === 'hand' || spacePressed
-      ? 'grab'
-      : tool === 'eyedropper'
-        ? 'crosshair'
-        : 'crosshair';
-
   return (
     <div
       ref={stageRef}
       className="canvas-stage"
-      style={{ cursor: cursorStyle }}
+      style={{ cursor: isPanning || tool === 'hand' || spacePressed ? 'grab' : 'crosshair' }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onWheel={handleWheel}
     >
-      {/* ibisPaint-style Floating Quick Brush Size + Opacity Sliders */}
+      {/* Tactile Quick Fader Strip */}
       {showQuickSliders && (
-        <div
-          className="floating-quick-sliders"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
+        <div className="floating-quick-sliders" onPointerDown={(e) => e.stopPropagation()}>
           <button
             className="color-swatch-btn"
             style={{ background: color }}
             onClick={onOpenColorPanel}
-            title="Active Color"
+            title="Active Pigment"
           />
           <div className="v-slider-wrap" title="Brush Size ([ / ])">
+            <span className="v-slider-label">SZ</span>
             <input
               type="range"
               className="v-slider"
@@ -417,9 +404,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               value={brush.size}
               onChange={(e) => onBrushPatch({ size: Number(e.target.value) })}
             />
-            <span>{Math.round(brush.size)}px</span>
+            <span className="v-slider-val">{Math.round(brush.size)}</span>
           </div>
           <div className="v-slider-wrap" title="Brush Opacity">
+            <span className="v-slider-label">OP</span>
             <input
               type="range"
               className="v-slider"
@@ -428,7 +416,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               value={Math.round(brush.opacity * 100)}
               onChange={(e) => onBrushPatch({ opacity: Number(e.target.value) / 100 })}
             />
-            <span>{Math.round(brush.opacity * 100)}%</span>
+            <span className="v-slider-val">{Math.round(brush.opacity * 100)}</span>
           </div>
         </div>
       )}
@@ -463,31 +451,36 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         />
       </div>
 
-      {/* Compact Floating Bottom HUD */}
+      {/* Bottom Telemetry Strip */}
       <div className="canvas-hud-bottom" onPointerDown={(e) => e.stopPropagation()}>
-        <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => setZoom((z) => Math.max(0.05, z * 0.85))} title="Zoom Out">
-          <ZoomOut size={13} />
+        <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => setZoom((z) => Math.max(0.05, z * 0.85))} title="Zoom Out">
+          <ZoomOut size={12} />
         </button>
         <span className="hud-badge">{Math.round(zoom * 100)}%</span>
-        <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => setZoom((z) => Math.min(16, z * 1.18))} title="Zoom In">
-          <ZoomIn size={13} />
+        <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => setZoom((z) => Math.min(16, z * 1.18))} title="Zoom In">
+          <ZoomIn size={12} />
         </button>
-        <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={fitToScreen} title="Fit Canvas">
-          <Maximize2 size={12} />
+        <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={fitToScreen} title="Fit Canvas">
+          <Maximize2 size={11} />
         </button>
-        <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => setRotation((r) => (r + 15) % 360)} title="Rotate View 15°">
-          <RotateCcw size={12} />
+        <span className="hud-divider" />
+        <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => setRotation((r) => (r + 15) % 360)} title="Rotate 15°">
+          <RotateCcw size={11} />
         </button>
-        <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => engine.flipCanvas('horizontal')} title="Flip Canvas Horizontally">
-          <FlipHorizontal2 size={12} />
+        <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => engine.flipCanvas('horizontal')} title="Flip Horizontal">
+          <FlipHorizontal2 size={11} />
         </button>
+        <span className="hud-divider" />
         <span className="hud-badge">
-          {engine.width}×{engine.height} · {engine.dpi} DPI
+          {engine.width}×{engine.height} · {engine.dpi}DPI
         </span>
         {cursorPos && (
-          <span className="hud-badge">
-            {cursorPos.x}, {cursorPos.y}
-          </span>
+          <>
+            <span className="hud-divider" />
+            <span className="hud-badge">
+              X:{cursorPos.x} Y:{cursorPos.y}
+            </span>
+          </>
         )}
       </div>
     </div>

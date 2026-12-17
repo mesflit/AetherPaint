@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowUp,
   Copy,
+  Eraser,
   Eye,
   EyeOff,
   Layers,
@@ -16,7 +17,6 @@ import {
   Shield,
   Trash2,
   Unlock,
-  Eraser,
 } from 'lucide-react';
 
 const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
@@ -26,9 +26,9 @@ const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
   { value: 'overlay', label: 'Overlay' },
   { value: 'soft-light', label: 'Soft Light' },
   { value: 'hard-light', label: 'Hard Light' },
-  { value: 'color-dodge', label: 'Color Dodge (Glow)' },
+  { value: 'color-dodge', label: 'Color Dodge' },
   { value: 'color-burn', label: 'Color Burn' },
-  { value: 'lighter', label: 'Add / Linear Dodge' },
+  { value: 'lighter', label: 'Add (Linear Dodge)' },
   { value: 'darken', label: 'Darken' },
   { value: 'lighten', label: 'Lighten' },
   { value: 'difference', label: 'Difference' },
@@ -57,52 +57,52 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   onRefresh,
 }) => {
   const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0];
-
-  // Display top-to-bottom (reversed from engine's bottom-to-top array)
   const displayLayers = [...layers].reverse();
 
   return (
     <div className="panel-scroll">
-      {/* Quick Layer Actions */}
-      <div className="top-group" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <button className="primary" onClick={() => { engine.addLayer(); onRefresh(); }}>
-          <Plus size={14} /> {t(locale, 'addLayer')}
-        </button>
-        <div className="top-group">
-          <button
-            className="icon-btn"
-            title={t(locale, 'duplicate')}
-            onClick={() => { if (activeLayer) { engine.duplicateLayer(activeLayer.id); onRefresh(); } }}
-          >
-            <Copy size={13} />
+      {/* Toolbar Band */}
+      <div className="inspector-section" style={{ padding: '8px 10px' }}>
+        <div className="top-group" style={{ justifyContent: 'space-between' }}>
+          <button className="primary" onClick={() => { engine.addLayer(); onRefresh(); }}>
+            <Plus size={13} /> {t(locale, 'addLayer')}
           </button>
-          <button
-            className="icon-btn"
-            title={t(locale, 'mergeDown')}
-            onClick={() => { if (activeLayer) { engine.mergeDown(activeLayer.id); onRefresh(); } }}
-          >
-            <Merge size={13} />
-          </button>
-          <button
-            className="icon-btn"
-            title={t(locale, 'clear')}
-            onClick={() => { if (activeLayer) { engine.clearLayer(activeLayer.id); onRefresh(); } }}
-          >
-            <Eraser size={13} />
-          </button>
-          <button
-            className="icon-btn danger"
-            title="Delete Layer"
-            onClick={() => { if (activeLayer) { engine.deleteLayer(activeLayer.id); onRefresh(); } }}
-          >
-            <Trash2 size={13} />
-          </button>
+          <div className="top-group">
+            <button
+              className="icon-btn"
+              title={t(locale, 'duplicate')}
+              onClick={() => { if (activeLayer) { engine.duplicateLayer(activeLayer.id); onRefresh(); } }}
+            >
+              <Copy size={13} />
+            </button>
+            <button
+              className="icon-btn"
+              title={t(locale, 'mergeDown')}
+              onClick={() => { if (activeLayer) { engine.mergeDown(activeLayer.id); onRefresh(); } }}
+            >
+              <Merge size={13} />
+            </button>
+            <button
+              className="icon-btn"
+              title={t(locale, 'clear')}
+              onClick={() => { if (activeLayer) { engine.clearLayer(activeLayer.id); onRefresh(); } }}
+            >
+              <Eraser size={13} />
+            </button>
+            <button
+              className="icon-btn danger"
+              title="Delete Layer"
+              onClick={() => { if (activeLayer) { engine.deleteLayer(activeLayer.id); onRefresh(); } }}
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Active Layer Controls */}
+      {/* Active Layer Properties */}
       {activeLayer && (
-        <div className="card">
+        <div className="inspector-section">
           <div className="field-row">
             <div className="field-label">
               <span>{t(locale, 'blendMode')}</span>
@@ -139,31 +139,31 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             />
           </div>
 
-          <div className="grid-2">
+          <div className="seg-group cols-2">
             <button
-              className={`pill ${activeLayer.alphaLock ? 'active' : ''}`}
+              className={`seg-btn ${activeLayer.alphaLock ? 'active-accent' : ''}`}
               onClick={() => {
                 engine.updateLayerMeta(activeLayer.id, { alphaLock: !activeLayer.alphaLock });
                 onRefresh();
               }}
             >
-              <Shield size={12} /> {t(locale, 'alphaLock')}
+              <Shield size={11} /> {t(locale, 'alphaLock')}
             </button>
             <button
-              className={`pill ${activeLayer.clippingMask ? 'active' : ''}`}
+              className={`seg-btn ${activeLayer.clippingMask ? 'active-accent' : ''}`}
               onClick={() => {
                 engine.updateLayerMeta(activeLayer.id, { clippingMask: !activeLayer.clippingMask });
                 onRefresh();
               }}
             >
-              <Scissors size={12} /> {t(locale, 'clipping')}
+              <Scissors size={11} /> {t(locale, 'clipping')}
             </button>
           </div>
         </div>
       )}
 
-      {/* Layer Stack */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+      {/* Flush Hairline Layer Stack */}
+      <div className="layer-list">
         {displayLayers.map((layer) => {
           const engineIndex = layers.findIndex((l) => l.id === layer.id);
           const isActive = layer.id === activeLayerId;
@@ -175,14 +175,14 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             >
               <button
                 className="icon-btn"
-                style={{ width: 24, height: 24 }}
+                style={{ width: 22, height: 22 }}
                 onClick={(e) => {
                   e.stopPropagation();
                   engine.updateLayerMeta(layer.id, { visible: !layer.visible });
                   onRefresh();
                 }}
               >
-                {layer.visible ? <Eye size={13} /> : <EyeOff size={13} opacity={0.45} />}
+                {layer.visible ? <Eye size={13} /> : <EyeOff size={13} opacity={0.35} />}
               </button>
 
               <img
@@ -202,21 +202,21 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     }
                   }}
                 >
-                  {layer.clippingMask ? '↳ ' : ''}
+                  {layer.clippingMask ? '└ ' : ''}
                   {layer.name}
                 </div>
                 <div className="layer-sub">
                   <span>{Math.round(layer.opacity * 100)}%</span>
                   {layer.blendMode !== 'source-over' && <span className="tag">{layer.blendMode}</span>}
                   {layer.alphaLock && <span className="tag amber">α</span>}
-                  {layer.clippingMask && <span className="tag green">Clip</span>}
+                  {layer.clippingMask && <span className="tag green">CLIP</span>}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 2 }}>
+              <div style={{ display: 'flex', gap: 1 }}>
                 <button
                   className="icon-btn"
-                  style={{ width: 22, height: 22 }}
+                  style={{ width: 20, height: 20 }}
                   title="Move Up"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -228,7 +228,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 </button>
                 <button
                   className="icon-btn"
-                  style={{ width: 22, height: 22 }}
+                  style={{ width: 20, height: 20 }}
                   title="Move Down"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -240,7 +240,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 </button>
                 <button
                   className="icon-btn"
-                  style={{ width: 22, height: 22 }}
+                  style={{ width: 20, height: 20 }}
                   title="Lock"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -248,7 +248,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     onRefresh();
                   }}
                 >
-                  {layer.locked ? <Lock size={11} /> : <Unlock size={11} opacity={0.45} />}
+                  {layer.locked ? <Lock size={11} /> : <Unlock size={11} opacity={0.35} />}
                 </button>
               </div>
             </div>
@@ -256,12 +256,12 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         })}
       </div>
 
-      {/* Canvas Background & Flatten */}
-      <div className="card">
-        <div className="card-title">
-          <span>Canvas Background</span>
+      {/* Paper Surface & Flatten */}
+      <div className="inspector-section">
+        <div className="section-label">
+          <span>Paper Stock</span>
           <button
-            style={{ padding: '2px 7px', fontSize: 11 }}
+            style={{ padding: '2px 6px', fontSize: 10.5 }}
             onClick={() => {
               engine.flattenAll();
               onRefresh();
@@ -270,11 +270,11 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             <Layers size={11} /> {t(locale, 'flatten')}
           </button>
         </div>
-        <div className="grid-3">
+        <div className="seg-group cols-3">
           {(['white', 'dark', 'transparent'] as CanvasBackground[]).map((bg) => (
             <button
               key={bg}
-              className={`pill ${engine.background === bg ? 'active' : ''}`}
+              className={`seg-btn ${engine.background === bg ? 'active' : ''}`}
               onClick={() => {
                 engine.background = bg;
                 engine.renderComposite();

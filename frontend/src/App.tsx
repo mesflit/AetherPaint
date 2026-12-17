@@ -28,6 +28,7 @@ import {
   Brush,
   Circle,
   Compass,
+  Cpu,
   Download,
   Droplet,
   Eraser,
@@ -35,7 +36,6 @@ import {
   FolderOpen,
   Hand,
   Layers,
-  Maximize,
   Minus,
   PaintBucket,
   Palette,
@@ -44,7 +44,6 @@ import {
   Ruler,
   Settings,
   SlidersHorizontal,
-  Sparkles,
   Square,
   Type,
   Undo2,
@@ -55,15 +54,15 @@ import {
 const DEFAULT_LAYOUT: UILayoutConfig = {
   workspace: 'studio',
   theme: 'obsidian',
-  accentColor: '#6366f1',
+  accentColor: '#e04f26',
   uiScale: 1,
   dockSide: 'right',
   showTopBar: true,
   showToolBar: true,
   showQuickSliders: true,
   showNavigator: true,
-  rightPanelTab: 'ai',
-  panelWidth: 324,
+  rightPanelTab: 'brush',
+  panelWidth: 316,
   compactButtons: false,
 };
 
@@ -71,8 +70,8 @@ const DEFAULT_AI_PARAMS: AIGenerationParams = {
   mode: 'txt2img',
   providerId: 'local-bridge',
   model: 'auto',
-  prompt: 'anime style fantasy floating crystal island at twilight, glowing lanterns, crisp lineart',
-  negativePrompt: 'blurry, lowres, watermark, text, ugly, deformed',
+  prompt: '',
+  negativePrompt: 'blurry, lowres, watermark, artifacts',
   width: 1024,
   height: 1024,
   steps: 20,
@@ -91,6 +90,15 @@ const DEFAULT_AI_PARAMS: AIGenerationParams = {
   liveSketchMode: false,
 };
 
+/** Bespoke geometric drafting-nib emblem (no generic SaaS dots/sparkles) */
+const AtelierNibMark: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 2.5L18.5 15L12 21.5L5.5 15L12 2.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="miter" />
+    <line x1="12" y1="2.5" x2="12" y2="12.5" stroke="var(--accent)" strokeWidth="1.6" />
+    <circle cx="12" cy="13.8" r="1.6" fill="var(--accent)" />
+  </svg>
+);
+
 function loadJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -101,25 +109,22 @@ function loadJson<T>(key: string, fallback: T): T {
 }
 
 export const App: React.FC = () => {
-  // Persistent Canvas Engine instance
   const engine = useMemo(() => new CanvasEngine(1024, 1024, 300), []);
   const [renderTick, setRenderTick] = useState(0);
   const [layers, setLayers] = useState<LayerMeta[]>(() => engine.getLayerMetas());
   const [activeLayerId, setActiveLayerId] = useState<string>(() => engine.activeLayerId);
 
-  // Drawing Tools & Brushes
   const [tool, setTool] = useState<ToolId>('brush');
   const [brushes, setBrushes] = useState<BrushPreset[]>(DEFAULT_BRUSHES);
   const [activeBrushId, setActiveBrushId] = useState<string>(DEFAULT_BRUSHES[0].id);
-  const [color, setColor] = useState('#6366f1');
+  const [color, setColor] = useState('#171512');
   const [recentColors, setRecentColors] = useState<string[]>([
-    '#0f172a', '#ffffff', '#6366f1', '#ec4899', '#10b981', '#f59e0b', '#38bdf8', '#ef4444',
+    '#121110', '#f2ede4', '#e04f26', '#c99746', '#36a874', '#2b7fff', '#9c3d54', '#565048',
   ]);
   const [fillTolerance] = useState(32);
   const [fillExpand] = useState(1);
   const [shapeFilled, setShapeFilled] = useState(false);
 
-  // Symmetry & Rulers (ibisPaint signature)
   const [symmetry, setSymmetry] = useState<SymmetryConfig>({
     mode: 'none',
     axes: 6,
@@ -137,9 +142,8 @@ export const App: React.FC = () => {
   });
   const [showSymPopover, setShowSymPopover] = useState(false);
 
-  // Modular UI Layout & Localization
   const [layout, setLayout] = useState<UILayoutConfig>(() =>
-    loadJson('aetherpaint_layout_v1', DEFAULT_LAYOUT)
+    loadJson('aetherpaint_layout_v2', DEFAULT_LAYOUT)
   );
   const [locale, setLocale] = useState<LocaleCode>(() => {
     const saved = localStorage.getItem('aetherpaint_locale') as LocaleCode | null;
@@ -147,13 +151,11 @@ export const App: React.FC = () => {
     return navigator.language.startsWith('tr') ? 'tr' : 'en';
   });
 
-  // Modals & Toast
   const [resModal, setResModal] = useState<'new' | 'resize' | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // AI State
   const [bridgeHealth, setBridgeHealth] = useState<BridgeHealthResponse | null>(null);
   const [providers, setProviders] = useState<AIProviderEndpoint[]>(() => {
     try {
@@ -184,7 +186,7 @@ export const App: React.FC = () => {
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
   const refreshCanvas = useCallback(() => {
@@ -193,7 +195,6 @@ export const App: React.FC = () => {
     setActiveLayerId(engine.activeLayerId);
   }, [engine]);
 
-  // Attach engine listeners
   useEffect(() => {
     engine.onChange = () => setRenderTick((v) => v + 1);
     engine.onLayersChange = () => {
@@ -202,10 +203,9 @@ export const App: React.FC = () => {
     };
   }, [engine]);
 
-  // Apply theme & persist UI layout
   useEffect(() => {
     applyThemeToDocument(layout.theme, layout.accentColor);
-    localStorage.setItem('aetherpaint_layout_v1', JSON.stringify(layout));
+    localStorage.setItem('aetherpaint_layout_v2', JSON.stringify(layout));
   }, [layout]);
 
   useEffect(() => {
@@ -220,7 +220,6 @@ export const App: React.FC = () => {
     localStorage.setItem('aetherpaint_model_dirs_v1', JSON.stringify(extraModelDirs));
   }, [extraModelDirs]);
 
-  // Discover Local AI Bridge & Models on boot
   const scanAllModels = useCallback(async () => {
     const bridgeProv = providers.find((p) => p.type === 'local-bridge');
     if (bridgeProv?.baseUrl) aiClient.setBridgeUrl(bridgeProv.baseUrl);
@@ -259,7 +258,6 @@ export const App: React.FC = () => {
     setRecentColors((prev) => [hex, ...prev.filter((c) => c.toLowerCase() !== hex.toLowerCase())].slice(0, 16));
   }, []);
 
-  // Global Studio Keyboard Shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
@@ -300,7 +298,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [activeBrush.size, engine, refreshCanvas, updateActiveBrush]);
 
-  // Run AI Task
   const runAITask = useCallback(
     async (overrideMode?: AITaskMode) => {
       const mode = overrideMode ?? aiParams.mode;
@@ -326,7 +323,7 @@ export const App: React.FC = () => {
               ? `${res.width}×${res.height} · ${res.providerUsed}`
               : res.providerUsed
           );
-          notify(`AI completed via ${res.providerUsed}`);
+          notify(`Done via ${res.providerUsed}`);
         }
       } catch (err) {
         notify(err instanceof Error ? err.message : String(err));
@@ -352,7 +349,7 @@ export const App: React.FC = () => {
       );
       if (res.enhancedPrompt) {
         setAiParams((p) => ({ ...p, prompt: res.enhancedPrompt! }));
-        notify(`Prompt enhanced via ${res.providerUsed}`);
+        notify(`Prompt expanded via ${res.providerUsed}`);
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err));
@@ -381,9 +378,9 @@ export const App: React.FC = () => {
         try {
           await engine.importProjectJson(await f.text());
           refreshCanvas();
-          notify(`Opened project: ${f.name}`);
+          notify(`Opened ${f.name}`);
         } catch (err) {
-          notify(`Could not open project: ${String(err)}`);
+          notify(`Open error: ${String(err)}`);
         }
         return;
       }
@@ -391,7 +388,7 @@ export const App: React.FC = () => {
       reader.onload = async () => {
         await engine.applyImageDataUrl(String(reader.result), true, f.name.replace(/\.[^.]+$/, ''));
         refreshCanvas();
-        notify(`Imported layer: ${f.name}`);
+        notify(`Imported ${f.name}`);
       };
       reader.readAsDataURL(f);
     };
@@ -403,41 +400,48 @@ export const App: React.FC = () => {
   };
 
   const toolsList: Array<{ id: ToolId; icon: React.ReactNode; label: string }> = [
-    { id: 'brush', icon: <Brush size={16} />, label: 'Brush (B)' },
-    { id: 'eraser', icon: <Eraser size={16} />, label: 'Eraser (E)' },
-    { id: 'smudge', icon: <Wind size={16} />, label: 'Smudge' },
-    { id: 'blur', icon: <Droplet size={16} />, label: 'Blur Brush' },
-    { id: 'fill', icon: <PaintBucket size={16} />, label: 'Bucket Fill (G)' },
-    { id: 'eyedropper', icon: <Pipette size={16} />, label: 'Eyedropper (I)' },
-    { id: 'shape-line', icon: <Minus size={16} />, label: 'Line' },
-    { id: 'shape-rect', icon: <Square size={16} />, label: 'Rectangle' },
-    { id: 'shape-ellipse', icon: <Circle size={16} />, label: 'Ellipse' },
-    { id: 'text', icon: <Type size={16} />, label: 'Text' },
-    { id: 'ai-mask', icon: <Wand2 size={16} />, label: 'AI Inpaint Mask Brush (M)' },
-    { id: 'hand', icon: <Hand size={16} />, label: 'Pan Canvas (Space / H)' },
+    { id: 'brush', icon: <Brush size={15} />, label: 'Brush (B)' },
+    { id: 'eraser', icon: <Eraser size={15} />, label: 'Eraser (E)' },
+    { id: 'smudge', icon: <Wind size={15} />, label: 'Smudge' },
+    { id: 'blur', icon: <Droplet size={15} />, label: 'Blur' },
+    { id: 'fill', icon: <PaintBucket size={15} />, label: 'Bucket Fill (G)' },
+    { id: 'eyedropper', icon: <Pipette size={15} />, label: 'Eyedropper (I)' },
+    { id: 'shape-line', icon: <Minus size={15} />, label: 'Line' },
+    { id: 'shape-rect', icon: <Square size={15} />, label: 'Rectangle' },
+    { id: 'shape-ellipse', icon: <Circle size={15} />, label: 'Ellipse' },
+    { id: 'text', icon: <Type size={15} />, label: 'Text' },
+    { id: 'ai-mask', icon: <Wand2 size={15} />, label: 'Inpaint Mask Brush (M)' },
+    { id: 'hand', icon: <Hand size={15} />, label: 'Pan (Space / H)' },
   ];
+
+  const panelMeta: Record<Exclude<UILayoutConfig['rightPanelTab'], 'none'>, { idx: string; label: string }> = {
+    brush: { idx: '01', label: t(locale, 'brushes') },
+    layers: { idx: '02', label: t(locale, 'layers') },
+    color: { idx: '03', label: t(locale, 'color') },
+    ai: { idx: '04', label: t(locale, 'aiStudio') },
+    filters: { idx: '05', label: t(locale, 'filters') },
+  };
 
   return (
     <div className="studio-shell">
-      {/* Compact Top Studio Bar */}
+      {/* Precision Top Instrument Bar */}
       {layout.showTopBar && (
         <header className="top-bar">
           <div className="top-group">
-            <div className="brand-pill">
-              <span className="brand-dot" />
+            <div className="brand-mark">
+              <AtelierNibMark />
               <span>AetherPaint</span>
+              <span className="brand-ver">1.0</span>
             </div>
-            <button onClick={() => setResModal('new')} title={t(locale, 'newCanvas')}>
-              <FilePlus2 size={14} /> {t(locale, 'newCanvas')}
+            <span className="top-sep" />
+            <button className="ghost" onClick={() => setResModal('new')} title={t(locale, 'newCanvas')}>
+              <FilePlus2 size={13} /> {t(locale, 'newCanvas')}
             </button>
-            <button onClick={() => setResModal('resize')} title={t(locale, 'resizeCanvas')}>
-              <Maximize size={14} /> {engine.width}×{engine.height}
+            <button className="doc-readout-btn" onClick={() => setResModal('resize')} title={t(locale, 'resizeCanvas')}>
+              {engine.width}×{engine.height} · {engine.dpi}DPI
             </button>
-            <button onClick={handleImportFile} title={t(locale, 'importImage')}>
+            <button className="icon-btn" onClick={handleImportFile} title={t(locale, 'importImage')}>
               <FolderOpen size={14} />
-            </button>
-            <button className="primary" onClick={() => setShowExportModal(true)}>
-              <Download size={14} /> {t(locale, 'export')}
             </button>
           </div>
 
@@ -448,7 +452,7 @@ export const App: React.FC = () => {
               onClick={() => void engine.undo().then(refreshCanvas)}
               title={`${t(locale, 'undo')} (Ctrl+Z)`}
             >
-              <Undo2 size={15} />
+              <Undo2 size={14} />
             </button>
             <button
               className="icon-btn"
@@ -456,27 +460,32 @@ export const App: React.FC = () => {
               onClick={() => void engine.redo().then(refreshCanvas)}
               title={`${t(locale, 'redo')} (Ctrl+Y)`}
             >
-              <Redo2 size={15} />
+              <Redo2 size={14} />
             </button>
 
-            {/* Symmetry & Ruler Quick Toggle */}
+            <span className="top-sep" />
+
             <button
               className={`pill ${symmetry.mode !== 'none' || ruler.mode !== 'none' ? 'active' : ''}`}
               onClick={() => setShowSymPopover((s) => !s)}
-              title="Symmetry & Drawing Rulers"
+              title="Symmetry & Rulers"
             >
-              <Compass size={14} /> {symmetry.mode !== 'none' ? symmetry.mode : t(locale, 'symmetry')}
+              <Compass size={13} /> {symmetry.mode !== 'none' ? symmetry.mode : t(locale, 'symmetry')}
             </button>
 
             <button
               className={`pill ${layout.rightPanelTab === 'ai' ? 'active' : ''}`}
               onClick={() => toggleTab('ai')}
             >
-              <Sparkles size={14} /> {t(locale, 'aiStudio')}
+              <Cpu size={13} /> {t(locale, 'aiStudio')}
+            </button>
+
+            <button className="primary" onClick={() => setShowExportModal(true)}>
+              <Download size={13} /> {t(locale, 'export')}
             </button>
 
             <button className="icon-btn" onClick={() => setShowSettingsModal(true)} title={t(locale, 'settings')}>
-              <Settings size={15} />
+              <Settings size={14} />
             </button>
           </div>
         </header>
@@ -489,100 +498,81 @@ export const App: React.FC = () => {
             setLayout((l) => ({ ...l, workspace: 'studio', showTopBar: true, showToolBar: true, rightPanelTab: 'layers' }))
           }
         >
-          Exit Zen (Tab)
+          EXIT ZEN [TAB]
         </button>
       )}
 
-      {/* Symmetry & Ruler Floating Popover */}
+      {/* Symmetry & Ruler Popover */}
       {showSymPopover && (
-        <div
-          className="card"
-          style={{
-            position: 'fixed',
-            top: 48,
-            right: 120,
-            width: 280,
-            zIndex: 60,
-            boxShadow: '0 14px 42px rgba(0,0,0,0.55)',
-          }}
-        >
-          <div className="card-title">
-            <span>{t(locale, 'symmetry')} (ibisPaint Mirror)</span>
-            <button className="icon-btn" style={{ width: 20, height: 20 }} onClick={() => setShowSymPopover(false)}>
-              ×
-            </button>
-          </div>
-          <div className="grid-3">
-            {(['none', 'vertical', 'horizontal', 'quad', 'radial', 'kaleidoscope'] as SymmetryMode[]).map((m) => (
-              <button
-                key={m}
-                className={`pill ${symmetry.mode === m ? 'active' : ''}`}
-                style={{ fontSize: 10.5, padding: '4px 5px' }}
-                onClick={() => setSymmetry((s) => ({ ...s, mode: m }))}
-              >
-                {m}
+        <div className="atelier-popover">
+          <div className="inspector-section">
+            <div className="section-label">
+              <span>{t(locale, 'symmetry')}</span>
+              <button className="icon-btn" style={{ width: 20, height: 20 }} onClick={() => setShowSymPopover(false)}>
+                ×
               </button>
-            ))}
-          </div>
-          {(symmetry.mode === 'radial' || symmetry.mode === 'kaleidoscope') && (
-            <div className="field-row">
-              <div className="field-label"><span>Axes</span><strong>{symmetry.axes}</strong></div>
-              <input
-                type="range"
-                min={2}
-                max={16}
-                value={symmetry.axes}
-                onChange={(e) => setSymmetry((s) => ({ ...s, axes: Number(e.target.value) }))}
-              />
             </div>
-          )}
+            <div className="seg-group cols-3">
+              {(['none', 'vertical', 'horizontal', 'quad', 'radial', 'kaleidoscope'] as SymmetryMode[]).map((m) => (
+                <button
+                  key={m}
+                  className={`seg-btn ${symmetry.mode === m ? 'active-accent' : ''}`}
+                  style={{ fontSize: 10.5 }}
+                  onClick={() => setSymmetry((s) => ({ ...s, mode: m }))}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            {(symmetry.mode === 'radial' || symmetry.mode === 'kaleidoscope') && (
+              <div className="field-row">
+                <div className="field-label"><span>Axes</span><strong>{symmetry.axes}</strong></div>
+                <input
+                  type="range"
+                  min={2}
+                  max={16}
+                  value={symmetry.axes}
+                  onChange={(e) => setSymmetry((s) => ({ ...s, axes: Number(e.target.value) }))}
+                />
+              </div>
+            )}
+          </div>
 
-          <div className="card-title" style={{ marginTop: 4 }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Ruler size={11} /> {t(locale, 'ruler')}
-            </span>
-          </div>
-          <div className="grid-2">
-            {(['none', 'straight', 'circle', 'radial'] as const).map((rm) => (
-              <button
-                key={rm}
-                className={`pill ${ruler.mode === rm ? 'active' : ''}`}
-                onClick={() => setRuler((r) => ({ ...r, mode: rm }))}
-              >
-                {rm}
-              </button>
-            ))}
-          </div>
-          {ruler.mode === 'straight' && (
-            <div className="field-row">
-              <div className="field-label"><span>Angle</span><strong>{ruler.angle}°</strong></div>
-              <input
-                type="range"
-                min={0}
-                max={180}
-                value={ruler.angle}
-                onChange={(e) => setRuler((r) => ({ ...r, angle: Number(e.target.value) }))}
-              />
+          <div className="inspector-section">
+            <div className="section-label">
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <Ruler size={11} /> {t(locale, 'ruler')}
+              </span>
             </div>
-          )}
-          {ruler.mode === 'circle' && (
-            <div className="field-row">
-              <div className="field-label"><span>Radius</span><strong>{ruler.radius}px</strong></div>
-              <input
-                type="range"
-                min={40}
-                max={Math.round(engine.width * 0.48)}
-                value={ruler.radius}
-                onChange={(e) => setRuler((r) => ({ ...r, radius: Number(e.target.value) }))}
-              />
+            <div className="seg-group cols-2">
+              {(['none', 'straight', 'circle', 'radial'] as const).map((rm) => (
+                <button
+                  key={rm}
+                  className={`seg-btn ${ruler.mode === rm ? 'active-accent' : ''}`}
+                  onClick={() => setRuler((r) => ({ ...r, mode: rm }))}
+                >
+                  {rm}
+                </button>
+              ))}
             </div>
-          )}
+            {ruler.mode === 'straight' && (
+              <div className="field-row">
+                <div className="field-label"><span>Angle</span><strong>{ruler.angle}°</strong></div>
+                <input type="range" min={0} max={180} value={ruler.angle} onChange={(e) => setRuler((r) => ({ ...r, angle: Number(e.target.value) }))} />
+              </div>
+            )}
+            {ruler.mode === 'circle' && (
+              <div className="field-row">
+                <div className="field-label"><span>Radius</span><strong>{ruler.radius}px</strong></div>
+                <input type="range" min={40} max={Math.round(engine.width * 0.48)} value={ruler.radius} onChange={(e) => setRuler((r) => ({ ...r, radius: Number(e.target.value) }))} />
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Main Modular Studio Body */}
+      {/* Main Studio Workspace */}
       <div className={`studio-body ${layout.dockSide === 'left' ? 'dock-left' : ''}`}>
-        {/* Compact Left Tool Rail */}
         {layout.showToolBar && (
           <aside className="tool-rail">
             {toolsList.map((item) => (
@@ -608,7 +598,6 @@ export const App: React.FC = () => {
           </aside>
         )}
 
-        {/* Interactive Infinite Zoom/Rotate Drawing Canvas */}
         <CanvasStage
           engine={engine}
           tool={tool}
@@ -623,7 +612,7 @@ export const App: React.FC = () => {
           shapeFilled={shapeFilled}
           onColorPicked={(hex) => {
             pickColor(hex);
-            notify(`Picked color ${hex}`);
+            notify(`Sampled ${hex.toUpperCase()}`);
           }}
           onBrushPatch={updateActiveBrush}
           onOpenColorPanel={() => setLayout((l) => ({ ...l, rightPanelTab: 'color' }))}
@@ -631,24 +620,20 @@ export const App: React.FC = () => {
           renderTick={renderTick}
         />
 
-        {/* Modular Dockable Right/Left Panel */}
         {layout.workspace !== 'zen' && (
           <aside className="dock-container">
             {layout.rightPanelTab !== 'none' && (
               <div className="dock-content" style={{ width: layout.panelWidth }}>
                 <div className="panel-header">
-                  <span>
-                    {layout.rightPanelTab === 'layers' && t(locale, 'layers')}
-                    {layout.rightPanelTab === 'brush' && t(locale, 'brushes')}
-                    {layout.rightPanelTab === 'color' && t(locale, 'color')}
-                    {layout.rightPanelTab === 'ai' && t(locale, 'aiStudio')}
-                    {layout.rightPanelTab === 'filters' && t(locale, 'filters')}
-                  </span>
+                  <div className="panel-header-title">
+                    <span className="panel-index">{panelMeta[layout.rightPanelTab].idx}</span>
+                    <span>{panelMeta[layout.rightPanelTab].label}</span>
+                  </div>
                   <button
                     className="icon-btn"
                     style={{ width: 24, height: 24 }}
                     onClick={() => setLayout((l) => ({ ...l, rightPanelTab: 'none' }))}
-                    title="Collapse Panel"
+                    title="Collapse"
                   >
                     ×
                   </button>
@@ -719,61 +704,59 @@ export const App: React.FC = () => {
                     onEnhancePrompt={() => void handleEnhancePrompt()}
                     onActivateMaskBrush={() => {
                       setTool('ai-mask');
-                      notify('AI Mask Brush active — paint areas to regenerate!');
+                      notify('Mask brush active');
                     }}
                     onApplyResult={async (dataUrl, asNewLayer, resizeToImage) => {
                       await engine.applyImageDataUrl(dataUrl, asNewLayer, `AI ${aiParams.mode}`, resizeToImage);
                       refreshCanvas();
-                      notify(asNewLayer ? 'Applied AI result as new layer!' : 'Applied AI result to canvas!');
+                      notify(asNewLayer ? 'Applied on new layer' : 'Replaced active layer');
                     }}
                   />
                 )}
               </div>
             )}
 
-            {/* Compact Panel Icon Strip */}
             <div className="dock-tabs">
               <button
-                className={`icon-btn ${layout.rightPanelTab === 'ai' ? 'active' : ''}`}
-                title={t(locale, 'aiStudio')}
-                onClick={() => toggleTab('ai')}
+                className={`icon-btn ${layout.rightPanelTab === 'brush' ? 'active' : ''}`}
+                title={t(locale, 'brushes')}
+                onClick={() => toggleTab('brush')}
               >
-                <Sparkles size={16} />
+                <Brush size={15} />
               </button>
               <button
                 className={`icon-btn ${layout.rightPanelTab === 'layers' ? 'active' : ''}`}
                 title={t(locale, 'layers')}
                 onClick={() => toggleTab('layers')}
               >
-                <Layers size={16} />
-              </button>
-              <button
-                className={`icon-btn ${layout.rightPanelTab === 'brush' ? 'active' : ''}`}
-                title={t(locale, 'brushes')}
-                onClick={() => toggleTab('brush')}
-              >
-                <Brush size={16} />
+                <Layers size={15} />
               </button>
               <button
                 className={`icon-btn ${layout.rightPanelTab === 'color' ? 'active' : ''}`}
                 title={t(locale, 'color')}
                 onClick={() => toggleTab('color')}
               >
-                <Palette size={16} />
+                <Palette size={15} />
+              </button>
+              <button
+                className={`icon-btn ${layout.rightPanelTab === 'ai' ? 'active' : ''}`}
+                title={t(locale, 'aiStudio')}
+                onClick={() => toggleTab('ai')}
+              >
+                <Cpu size={15} />
               </button>
               <button
                 className={`icon-btn ${layout.rightPanelTab === 'filters' ? 'active' : ''}`}
                 title={t(locale, 'filters')}
                 onClick={() => toggleTab('filters')}
               >
-                <SlidersHorizontal size={16} />
+                <SlidersHorizontal size={15} />
               </button>
             </div>
           </aside>
         )}
       </div>
 
-      {/* Modals */}
       {resModal && (
         <ResolutionModal
           mode={resModal}
@@ -782,7 +765,7 @@ export const App: React.FC = () => {
           onClose={() => setResModal(null)}
           onDone={() => {
             refreshCanvas();
-            notify(`Canvas ready: ${engine.width}×${engine.height} @ ${engine.dpi} DPI`);
+            notify(`Canvas ${engine.width}×${engine.height} @ ${engine.dpi}DPI`);
           }}
         />
       )}

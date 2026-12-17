@@ -572,7 +572,7 @@ export class CanvasEngine {
       ctx.globalCompositeOperation = 'source-over';
     }
 
-    const fillCol = brush.isAiMask ? '#ff2a78' : color;
+    const fillCol = brush.isAiMask ? '#e04f26' : color;
     const [r, g, b] = hexToRgba(fillCol);
 
     if (brush.tipShape === 'pixel') {
