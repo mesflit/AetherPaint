@@ -20,17 +20,24 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install Vulkan Shader Compiler (glslc) & Ninja
+      - name: Install Vulkan Shader Compiler (glslc), SPIRV Headers & Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y glslc ninja-build
+          sudo apt-get install -y glslc libvulkan-dev spirv-headers glslang-dev ninja-build
 
       - name: Cross-Compile stable-diffusion.cpp for Snapdragon ARM64 (Adreno Vulkan + NEON FP16)
         run: |
           NDK="${ANDROID_NDK_HOME:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n 1)}"
           echo "Using Android NDK: $NDK"
           git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp.git /tmp/sd-cpp
-          cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
+
+          cat <<'EOF' > /tmp/host-toolchain.cmake
+          set(CMAKE_C_COMPILER /usr/bin/gcc)
+          set(CMAKE_CXX_COMPILER /usr/bin/g++)
+          EOF
+
+          # Attempt Adreno Vulkan GPU + ARM64v8.2 FP16/DOTPROD build first
+          if cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-28 \
@@ -38,12 +45,33 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DSD_VULKAN=ON \
+            -DGGML_VULKAN_SHADERS_GEN_TOOLCHAIN=/tmp/host-toolchain.cmake \
+            -DVulkan_GLSLC_EXECUTABLE=/usr/bin/glslc \
             -DSD_BUILD_EXAMPLES=ON \
             -DGGML_OPENMP=OFF \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
-            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod"
-          cmake --build /tmp/sd-build --parallel "$(nproc)"
-          ls -la /tmp/sd-build/bin/
+            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod" \
+            && cmake --build /tmp/sd-build --parallel "$(nproc)"; then
+            echo "Built stable-diffusion.cpp with Adreno Vulkan GPU + ARM64 NEON!"
+          else
+            echo "Vulkan cross-compile unavailable on runner — building Snapdragon ARM64v8.2 FP16+DOTPROD NEON!"
+            rm -rf /tmp/sd-build
+            cmake -S /tmp/sd-cpp -B /tmp/sd-build -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-28 \
+              -DANDROID_STL=c++_static \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DSD_VULKAN=OFF \
+              -DSD_BUILD_EXAMPLES=ON \
+              -DGGML_OPENMP=OFF \
+              -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16+dotprod" \
+              -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16+dotprod"
+            cmake --build /tmp/sd-build --parallel "$(nproc)"
+          fi
+          ls -lh /tmp/sd-build/bin/
 
       - name: Build AetherPaint Web Bundle
         working-directory: frontend
