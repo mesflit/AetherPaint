@@ -18,6 +18,7 @@ import { CanvasEngine } from './engine/canvasEngine';
 import { aiClient, BridgeHealthResponse, DEFAULT_PROVIDERS } from './ai/aiClient';
 import {
   applyNativeSnapdragonProfile,
+  cancelOnDeviceInference,
   DEFAULT_SNAPDRAGON_PROFILE,
   detectDeviceHardware,
   DeviceHardwareInfo,
@@ -25,6 +26,7 @@ import {
   listOnDeviceModels,
   runOnDeviceMobileTask,
   SnapdragonProfileConfig,
+  subscribeOnDeviceLog,
 } from './ai/mobileRuntime';
 import { applyThemeToDocument } from './themes/themes';
 import { t } from './i18n/locales';
@@ -194,6 +196,7 @@ export const App: React.FC = () => {
   const [models, setModels] = useState<AIModelEntry[]>([]);
   const [aiParams, setAiParams] = useState<AIGenerationParams>(DEFAULT_AI_PARAMS);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiLiveLog, setAiLiveLog] = useState('');
   const [aiResults, setAiResults] = useState<string[]>([]);
   const [aiBeforeImage, setAiBeforeImage] = useState<string | null>(null);
   const [aiMetaInfo, setAiMetaInfo] = useState('');
@@ -305,6 +308,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void scanAllModels();
+    let unsub: (() => void) | null = null;
+    void subscribeOnDeviceLog((msg) => setAiLiveLog(msg)).then((fn) => {
+      unsub = fn;
+    });
+    return () => {
+      unsub?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -374,6 +384,7 @@ export const App: React.FC = () => {
       const maskImg = mode === 'inpaint' ? engine.exportAiMaskDataUrl() : undefined;
 
       setAiBusy(true);
+      setAiLiveLog('');
       setAiBeforeImage(canvasImg ?? null);
       try {
         // Route directly to On-Device Snapdragon Engine when selected or when offline on Android
@@ -787,6 +798,7 @@ export const App: React.FC = () => {
                     extraModelDirs={extraModelDirs}
                     params={aiParams}
                     busy={aiBusy}
+                    liveLog={aiLiveLog}
                     lastResults={aiResults}
                     lastBeforeImage={aiBeforeImage}
                     lastMetaInfo={aiMetaInfo}
@@ -796,6 +808,12 @@ export const App: React.FC = () => {
                     onUpdateExtraDirs={setExtraModelDirs}
                     onScanModels={() => void scanAllModels()}
                     onRunAI={(mode) => void runAITask(mode)}
+                    onCancelAI={() => {
+                      void cancelOnDeviceInference().then(() => {
+                        setAiBusy(false);
+                        notify('Stopped generation');
+                      });
+                    }}
                     onEnhancePrompt={() => void handleEnhancePrompt()}
                     onActivateMaskBrush={() => {
                       setTool('ai-mask');

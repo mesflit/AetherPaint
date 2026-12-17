@@ -304,13 +304,13 @@ input[type='range']:hover::-moz-range-thumb {
 }
 
 .top-bar {
-  height: 40px;
+  min-height: 40px;
   background: var(--surface-panel);
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 10px;
+  padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   gap: 8px;
   z-index: 30;
   flex-shrink: 0;
@@ -1097,5 +1097,36 @@ input[type='range']:hover::-moz-range-thumb {
     right: 8px;
     left: 8px;
     width: auto;
+  }
+}
+
+/* Phone Landscape Safe-Area & Compact Geometry */
+@media (max-height: 520px) {
+  .top-bar {
+    min-height: 36px;
+    padding: max(2px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 2px max(10px, env(safe-area-inset-left, 0px));
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .top-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .brand-ver {
+    display: none;
+  }
+
+  .tool-rail {
+    width: 40px;
+    padding-left: max(2px, env(safe-area-inset-left, 0px));
+  }
+
+  .dock-tabs {
+    padding-right: max(4px, env(safe-area-inset-right, 0px));
+  }
+
+  .v-fader-track {
+    height: 62px;
   }
 }

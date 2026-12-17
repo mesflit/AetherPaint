@@ -102,9 +102,10 @@ export interface NativePluginBridge {
   setSnapdragonProfile(config: SnapdragonProfileConfig): Promise<{ applied: boolean }>;
   downloadModel(req: { url: string; filename?: string }): Promise<{ path: string; name: string; sizeMb: number }>;
   deleteLocalModel(req: { path: string }): Promise<{ deleted: boolean }>;
+  cancelInference?(): Promise<{ cancelled: boolean }>;
   addListener?(
-    eventName: 'modelDownloadProgress',
-    cb: (ev: ModelDownloadProgress) => void
+    eventName: 'modelDownloadProgress' | 'inferenceLog',
+    cb: (ev: any) => void
   ): Promise<{ remove: () => Promise<void> }>;
   runOnDeviceInference(req: {
     mode: string;
@@ -301,6 +302,30 @@ export async function deleteOnDeviceModel(path: string): Promise<boolean> {
   if (!native) return false;
   const res = await native.deleteLocalModel({ path });
   return Boolean(res.deleted);
+}
+
+export async function cancelOnDeviceInference(): Promise<boolean> {
+  const native = getNativePlugin();
+  if (!native?.cancelInference) return false;
+  const res = await native.cancelInference();
+  return Boolean(res.cancelled);
+}
+
+export async function subscribeOnDeviceLog(
+  onMessage: (msg: string) => void
+): Promise<() => void> {
+  const native = getNativePlugin();
+  if (!native?.addListener) return () => {};
+  try {
+    const handle = await native.addListener('inferenceLog', (ev: { message?: string }) => {
+      if (ev?.message) onMessage(ev.message);
+    });
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
 }
 
 /**

@@ -48,6 +48,7 @@ interface AIStudioPanelProps {
   extraModelDirs: string[];
   params: AIGenerationParams;
   busy: boolean;
+  liveLog?: string;
   lastResults: string[];
   lastBeforeImage: string | null;
   lastMetaInfo: string;
@@ -57,6 +58,7 @@ interface AIStudioPanelProps {
   onUpdateExtraDirs: (dirs: string[]) => void;
   onScanModels: () => void;
   onRunAI: (overrideMode?: AITaskMode) => void;
+  onCancelAI?: () => void;
   onEnhancePrompt: () => void;
   onActivateMaskBrush: () => void;
   onApplyResult: (dataUrl: string, asNewLayer: boolean, resizeToImage: boolean) => void;
@@ -83,6 +85,7 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
   extraModelDirs,
   params,
   busy,
+  liveLog,
   lastResults,
   lastBeforeImage,
   lastMetaInfo,
@@ -92,6 +95,7 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
   onUpdateExtraDirs,
   onScanModels,
   onRunAI,
+  onCancelAI,
   onEnhancePrompt,
   onActivateMaskBrush,
   onApplyResult,
@@ -659,9 +663,32 @@ export const AIStudioPanel: React.FC<AIStudioPanelProps> = ({
             </div>
           )}
 
-          <button className="primary" disabled={busy} onClick={() => onRunAI()}>
-            <Play size={12} /> {busy ? 'Running...' : t(locale, 'generate')}
-          </button>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button className="primary" style={{ flex: 1 }} disabled={busy} onClick={() => onRunAI()}>
+              <Play size={12} /> {busy ? 'Running...' : t(locale, 'generate')}
+            </button>
+            {busy && onCancelAI && (
+              <button className="danger" onClick={onCancelAI}>
+                Stop
+              </button>
+            )}
+          </div>
+          {liveLog && (
+            <div
+              className="mono"
+              style={{
+                fontSize: 10,
+                color: 'var(--ink-secondary)',
+                background: 'var(--surface-recessed)',
+                border: '1px solid var(--hairline)',
+                padding: '5px 7px',
+                borderRadius: 2,
+                wordBreak: 'break-word',
+              }}
+            >
+              {liveLog}
+            </div>
+          )}
         </div>
       )}
 

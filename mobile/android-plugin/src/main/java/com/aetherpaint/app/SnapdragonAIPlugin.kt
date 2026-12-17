@@ -14,12 +14,15 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.io.BufferedInputStream
+import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -32,14 +35,17 @@ import kotlin.math.roundToInt
  * Qualcomm Snapdragon optimizations:
  * - Reads exact SoC / Adreno / Hexagon HTP capabilities & PowerManager thermal headroom
  * - Bundles & executes arm64-v8a `libaether_sd.so` (stable-diffusion.cpp with Adreno Vulkan GPU + NEON)
- * - Built-in streaming HuggingFace / URL Model Downloader directly into app storage (no PC needed!)
- * - Thermal-guarded native multi-pass upscaling (2x/4x/8x), subject cutout, and ink extraction offline
+ * - Adreno Vulkan safety flags (`GGML_VK_DISABLE_COOPMAT=1`), live line-by-line progress streaming,
+ *   clean cancellation (`cancelInference`), and 1-tap HuggingFace model downloader.
  */
 @CapacitorPlugin(name = "SnapdragonAI")
 class SnapdragonAIPlugin : Plugin() {
 
     private val inferenceExecutor = Executors.newSingleThreadExecutor()
     private val downloadExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var activeProcess: Process? = null
 
     @Volatile
     private var activeBackend: String = "adreno-vulkan"
@@ -65,6 +71,10 @@ class SnapdragonAIPlugin : Plugin() {
         return null
     }
 
+    private fun emitLog(msg: String) {
+        notifyListeners("inferenceLog", JSObject().put("message", msg))
+    }
+
     @PluginMethod
     fun getDeviceProfile(call: PluginCall) {
         val profile = SnapdragonHardware.readProfile(context)
@@ -80,6 +90,22 @@ class SnapdragonAIPlugin : Plugin() {
         activePrecision = call.getString("precision") ?: activePrecision
         thermalGuardEnabled = call.getBoolean("thermalGuard") ?: thermalGuardEnabled
         call.resolve(JSObject().put("applied", true))
+    }
+
+    @PluginMethod
+    fun cancelInference(call: PluginCall) {
+        val p = activeProcess
+        if (p != null) {
+            try {
+                p.destroyForcibly()
+            } catch (_: Exception) {
+            }
+            activeProcess = null
+            emitLog("Cancelled by user.")
+            call.resolve(JSObject().put("cancelled", true))
+        } else {
+            call.resolve(JSObject().put("cancelled", false))
+        }
     }
 
     @PluginMethod
@@ -123,10 +149,6 @@ class SnapdragonAIPlugin : Plugin() {
         })
     }
 
-    /**
-     * Streams a .safetensors / .gguf / .onnx model directly onto the phone's storage
-     * with live progress notifications — 100% PC-free!
-     */
     @PluginMethod
     fun downloadModel(call: PluginCall) {
         val urlStr = call.getString("url")?.trim()
@@ -146,7 +168,6 @@ class SnapdragonAIPlugin : Plugin() {
             try {
                 var currentUrl = urlStr
                 var conn: HttpURLConnection? = null
-                // Follow up to 6 redirects (HuggingFace CDN uses 302 redirects to xethub/cas)
                 for (hop in 0..6) {
                     val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = false
@@ -261,6 +282,7 @@ class SnapdragonAIPlugin : Plugin() {
 
                 val result = when (mode) {
                     "upscale" -> {
+                        emitLog("Upscaling ${upscaleFactor}x on device...")
                         val bmp = decodeDataUrl(imageB64 ?: throw IllegalArgumentException("Missing image"))
                         val outBmp = nativeProgressiveUpscale(bmp, upscaleFactor, safeTile)
                         JSObject().apply {
@@ -272,6 +294,7 @@ class SnapdragonAIPlugin : Plugin() {
                     }
 
                     "remove-bg" -> {
+                        emitLog("Extracting subject cutout...")
                         val bmp = decodeDataUrl(imageB64 ?: throw IllegalArgumentException("Missing image"))
                         val outBmp = nativeEdgeCutout(bmp)
                         JSObject().apply {
@@ -281,6 +304,7 @@ class SnapdragonAIPlugin : Plugin() {
                     }
 
                     "lineart" -> {
+                        emitLog("Extracting ink contours...")
                         val bmp = decodeDataUrl(imageB64 ?: throw IllegalArgumentException("Missing image"))
                         val outBmp = nativeLineartExtract(bmp)
                         JSObject().apply {
@@ -316,8 +340,9 @@ class SnapdragonAIPlugin : Plugin() {
     }
 
     /**
-     * Runs the bundled ARM64 `libaether_sd.so` (stable-diffusion.cpp compiled with Qualcomm Adreno
-     * Vulkan GPU + ARM64 NEON) 100% locally on the phone — zero PC required!
+     * Runs bundled ARM64 `libaether_sd.so` (stable-diffusion.cpp with Adreno Vulkan + ARM64 NEON).
+     * Streams live stdout/stderr lines to JS, disables known-buggy Adreno Vulkan coopmat extensions,
+     * supports instant CPU fallback when backend == "cpu", and enforces a 5-minute safety timeout.
      */
     private fun runNativeDiffusionWorker(
         mode: String,
@@ -339,25 +364,35 @@ class SnapdragonAIPlugin : Plugin() {
 
         var modelFile = File(modelPath)
         if (!modelFile.exists() || !modelFile.isFile) {
-            // Auto-pick first downloaded model on device
             val fallback = appModelsDir().listFiles()
                 ?.firstOrNull { it.isFile && !it.name.endsWith(".part") && it.extension.lowercase() in setOf("safetensors", "gguf", "ckpt") }
             if (fallback != null) {
                 modelFile = fallback
             } else {
-                throw IllegalStateException("No model downloaded yet. Open 'Snapdragon / On-Device' -> Download a Mobile Model (e.g. SD-Turbo or SD1.5 Q4_K).")
+                throw IllegalStateException("No model downloaded yet. Download SD-Turbo or DreamShaper 8 LCM first.")
             }
         }
 
         val outFile = File(context.cacheDir, "aether_out_${System.currentTimeMillis()}.png")
-        val maxSide = if (thermal == "moderate" || thermal == "severe") 512 else 640
+        // Keep mobile generation fast & VRAM-safe at 512px max side (use 2x/4x Upscale after!)
+        val maxSide = if (thermal == "severe") 384 else 512
         val scale = min(1.0, maxSide.toDouble() / max(width, height).coerceAtLeast(1))
         val genW = max(256, ((width * scale) / 64.0).roundToInt() * 64)
         val genH = max(256, ((height * scale) / 64.0).roundToInt() * 64)
 
-        val isTurboOrLcm = modelFile.name.contains("turbo", true) || modelFile.name.contains("lcm", true)
-        val effSteps = if (isTurboOrLcm) steps.coerceIn(1, 8) else steps.coerceIn(4, 30)
-        val effCfg = if (modelFile.name.contains("turbo", true)) 1.0 else if (modelFile.name.contains("lcm", true)) min(cfgScale, 2.0) else cfgScale
+        val lowerName = modelFile.name.lowercase()
+        val isTurbo = "turbo" in lowerName
+        val isLcm = "lcm" in lowerName
+        val effSteps = when {
+            isTurbo -> steps.coerceIn(1, 4)
+            isLcm -> steps.coerceIn(4, 8)
+            else -> steps.coerceIn(6, 20)
+        }
+        val effCfg = when {
+            isTurbo -> 1.0
+            isLcm -> min(cfgScale, 2.0)
+            else -> cfgScale
+        }
         val threads = when (activePerfMode) {
             "burst" -> min(8, Runtime.getRuntime().availableProcessors())
             "power-saver" -> 2
@@ -375,10 +410,14 @@ class SnapdragonAIPlugin : Plugin() {
             "--cfg-scale", effCfg.toString(),
             "-t", threads.toString(),
             "--vae-tiling",
+            "--diffusion-fa",
+            "--clip-on-cpu",
             "-o", outFile.absolutePath
         )
 
-        // Memory-safe dynamic quantization for .safetensors on mobile RAM
+        if (isLcm) {
+            cmd.addAll(listOf("--sampling-method", "lcm"))
+        }
         if (modelFile.extension.equals("safetensors", true) && activePrecision != "fp16") {
             cmd.addAll(listOf("--type", if (activePrecision == "int8") "q4_k" else "q8_0"))
         }
@@ -398,14 +437,60 @@ class SnapdragonAIPlugin : Plugin() {
             cmd.addAll(listOf("--mask", maskFile.absolutePath))
         }
 
+        val useCpuOnly = activeBackend == "cpu"
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-        // Ensure dynamic loader finds any sibling libs in nativeLibraryDir
         pb.environment()["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
+        // Prevent known Qualcomm Adreno Vulkan hangs with cooperative matrix extensions
+        pb.environment()["GGML_VK_DISABLE_COOPMAT"] = "1"
+        pb.environment()["GGML_VK_DISABLE_COOPMAT2"] = "1"
+        if (useCpuOnly) {
+            pb.environment()["GGML_VK_VISIBLE_DEVICES"] = "-1"
+        }
+
+        emitLog("Starting ${modelFile.name} (${genW}x${genH}, ${effSteps} steps, ${if (useCpuOnly) "CPU NEON" else "Adreno Vulkan"})...")
+
         val proc = pb.start()
-        val logText = proc.inputStream.bufferedReader().readText()
-        val exitCode = proc.waitFor()
+        activeProcess = proc
+        // Close stdin immediately so native CLI never blocks waiting for input
+        try {
+            proc.outputStream.close()
+        } catch (_: Exception) {
+        }
+
+        val tailLines = ArrayDeque<String>(24)
+        val readerThread = Thread {
+            try {
+                BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
+                    var line: String?
+                    while (br.readLine().also { line = it } != null) {
+                        val clean = line!!.trim()
+                        if (clean.isNotEmpty()) {
+                            if (tailLines.size >= 24) tailLines.removeFirst()
+                            tailLines.addLast(clean)
+                            emitLog(clean.take(120))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        readerThread.start()
+
+        val finished = proc.waitFor(300, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            activeProcess = null
+            throw RuntimeException(
+                "Timed out after 5m. Try switching Accelerator Backend to 'Kryo CPU' or use SD-Turbo / DreamShaper 8 LCM (4 steps)."
+            )
+        }
+        readerThread.join(2000)
+        val exitCode = proc.exitValue()
+        activeProcess = null
+
         if (exitCode != 0 || !outFile.exists()) {
-            throw RuntimeException("Snapdragon SD engine failed ($exitCode): ${logText.takeLast(320)}")
+            val summary = tailLines.takeLast(4).joinToString(" | ")
+            throw RuntimeException("Engine exited ($exitCode): ${summary.ifBlank { "Check model file or switch backend to Kryo CPU." }}")
         }
 
         val pngBytes = outFile.readBytes()
@@ -415,7 +500,7 @@ class SnapdragonAIPlugin : Plugin() {
             put("images", JSArray().put(dataUrl))
             put("width", genW)
             put("height", genH)
-            put("providerUsed", "Snapdragon On-Device (${modelFile.nameWithoutExtension})")
+            put("providerUsed", "Snapdragon ${if (useCpuOnly) "Kryo NEON" else "Adreno Vulkan"} (${modelFile.nameWithoutExtension})")
         }
     }
 
